@@ -18,14 +18,25 @@
     { title: "Base Repair", price: 35, desc: "Minor corner or edge lifting, dents or gouges under ¼ inch, and creases under ½ inch." },
     { title: "Major Repair", price: 50, desc: "Major corner or edge lifting, delamination or layer separation, dents or gouges over ¼ inch, and creases over ½ inch." }
   ];
-  // Card-value surcharge on repairs, same rules as restoredraritytcg.com: % of the card's value, rounded up to the
-  // dollar; nothing up to the first limit; above the last limit Restored Rarity gives a custom quote.
-  const DEFAULT_SURCHARGE = [{ upTo: 250, rate: 0 }, { upTo: 1500, rate: 10 }, { upTo: 3000, rate: 12 }];
+  // Card-value surcharge on repairs: % of the raw card value, rounded up to the dollar;
+  // nothing up to the first limit; above the last limit the card needs a custom quote.
+  // 0% up to $250, 10% through $1,500, 12% through $5,000. Raw cards over $5,000 are a custom quote.
+  const DEFAULT_SURCHARGE = [{ upTo: 250, rate: 0 }, { upTo: 1500, rate: 10 }, { upTo: 5000, rate: 12 }];
+  const REPAIR_VALUE_CAP = 5000;
   const CACHE = "pbg.rrRepairPrices";
-  let REPAIRS = DEFAULT_REPAIRS, SURCHARGE = DEFAULT_SURCHARGE, loadedAt = null;
-  try{ const c = JSON.parse(localStorage.getItem(CACHE) || "null"); if(c && Array.isArray(c.list) && c.list.length){ REPAIRS = c.list; loadedAt = c.at; if(Array.isArray(c.surcharge) && c.surcharge.length) SURCHARGE = c.surcharge; } }catch(_){}
-  const cleanSurcharge = a => (Array.isArray(a) ? a : []).map(x => ({ upTo: num(x && x.upTo), rate: num(x && x.rate) })).filter(x => x.upTo > 0).sort((a, b) => a.upTo - b.upTo);
   const num = v => +String(v == null ? "" : v).replace(/[^0-9.]/g, "") || 0;
+  const cleanSurcharge = a => (Array.isArray(a) ? a : []).map(x => ({ upTo: num(x && x.upTo), rate: num(x && x.rate) })).filter(x => x.upTo > 0).sort((a, b) => a.upTo - b.upTo);
+  // Keep a live Restored Rarity table's rates, but the priced bands always end at $5,000.
+  function normalizeSurcharge(a){
+    const t = cleanSurcharge(a);
+    if(!t.length) return DEFAULT_SURCHARGE.map(x => ({ ...x }));
+    const last = { ...t[t.length - 1] };
+    if(last.upTo !== REPAIR_VALUE_CAP) last.upTo = REPAIR_VALUE_CAP;
+    t[t.length - 1] = last;
+    return t;
+  }
+  let REPAIRS = DEFAULT_REPAIRS, SURCHARGE = DEFAULT_SURCHARGE.map(x => ({ ...x })), loadedAt = null;
+  try{ const c = JSON.parse(localStorage.getItem(CACHE) || "null"); if(c && Array.isArray(c.list) && c.list.length){ REPAIRS = c.list; loadedAt = c.at; if(Array.isArray(c.surcharge) && c.surcharge.length) SURCHARGE = normalizeSurcharge(c.surcharge); } }catch(_){}
   const discount = () => { const d = +cfg().pbgDiscount; return isFinite(d) && cfg().pbgDiscount != null ? d : 10; };
   const r2 = n => Math.round(n * 100) / 100;
 
@@ -51,7 +62,7 @@
           if(title && price > 0) list.push({ title, price, desc: field(o, "desc") });
         }
       }
-      if(sur.length) SURCHARGE = sur;
+      if(sur.length) SURCHARGE = normalizeSurcharge(sur);
       if(list.length){ REPAIRS = list; loadedAt = new Date().toISOString(); try{ localStorage.setItem(CACHE, JSON.stringify({ list, at: loadedAt, surcharge: SURCHARGE })); }catch(_){} }
     }catch(e){ console.warn("Restored Rarity prices not loaded; using the last saved list", e); }
     return REPAIRS;
@@ -179,5 +190,5 @@
     return { code: s.rrPortal.code, link: `${base}#t=${s.rrPortal.token}` };
   }
 
-  window.RR = { pushRepairs, pushOrder: pushRepairs, REPAIR_SERVICE, loadPrices, quote, surchargeFor, label, repairs: () => REPAIRS, surcharge: () => SURCHARGE, loadedAt: () => loadedAt, discount };
+  window.RR = { pushRepairs, pushOrder: pushRepairs, REPAIR_SERVICE, REPAIR_VALUE_CAP, loadPrices, quote, surchargeFor, label, repairs: () => REPAIRS, surcharge: () => SURCHARGE, loadedAt: () => loadedAt, discount };
 })();

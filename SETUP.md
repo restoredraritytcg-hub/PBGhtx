@@ -134,7 +134,7 @@ Grading companies change prices and pause levels often. Check monthly and update
 | Each graded card ($20 handling) | $12 | $8 |
 | Full evaluation ($17) | $2 | $15 |
 | Prep ($7) | $2 | $5 |
-| Gem service, includes a magnetic case: $40 over $4,000, $60 over $6,000, $80 over $8,000, $100 over $10,000 | 70% ($28 / $42 / $56 / $70) | 30% ($12 / $18 / $24 / $30) |
+| Gem fee, charged when the graded card comes back: $20 per full $2,000 of graded value, cap $50,000 (max $500). Not charged at drop-off. Magnetic case is separate. | 70% | 30% |
 
 Grading company fees are tracked separately as "owed to grading companies". Sales tax isn't part of the split. Owners and the Restored Rarity partner account can see Payouts; shop staff accounts can't.
 
@@ -147,7 +147,7 @@ PBG is an authorized drop-off location for Restored Rarity. When a card is marke
 
 The order is marked **From PBG**. The Restored Rarity order number (like `RR-1042`) is saved on the PBG order as `rr_code`, and the PBG ticket is stored on the Restored Rarity order (its service line, private notes, and the sheet address). The staff portal shows both numbers together: Restored Rarity order RR-1042 is tied to that PBG ticket. One PBG ticket makes one Restored Rarity order, so a retry does not create a second one. If the internet is down, the iPad retries automatically.
 
-Prep, pre-grade evaluation, and the repair estimate are paid at PBG. The Restored Rarity order is the work ticket, not a second bill. The repair estimate uses Restored Rarity's prices with PBG's 10% off, and is adjusted later if Restored Rarity's final price differs. A card over $3,000 has no estimate until staff enter the custom quote. Nothing is sent while PBG is in demo mode.
+Prep, pre-grade evaluation, and the repair estimate are paid at PBG. The Restored Rarity order is the work ticket, not a second bill. The repair estimate uses Restored Rarity's prices with PBG's 10% off, and is adjusted later if Restored Rarity's final price differs. A raw card over $5,000 has no estimate until staff enter the custom quote. Nothing is sent while PBG is in demo mode.
 
 Settings are in `restoredRarity` inside `pbg-config.js` (the same public values the Restored Rarity site uses). Nothing is sent while PBG is in demo mode. Optional: set `referralCode` to a Restored Rarity referral code to tag PBG drop-offs.
 
@@ -207,8 +207,9 @@ Every order also gets PBG's own steps: Checked in, With Restored Rarity and Prep
 - Database: run `supabase/update-2026-11-16-delete-order.sql` once.
 
 ## 14. Restored Rarity repairs and payouts
-- **Repair estimates on the iPad**: Restored Rarity's repair price + its card-value surcharge (same table as restoredraritytcg.com: none up to $250, 10% of value to $1,500, 12% to $3,000, custom quote above), then 10% off the total for PBG customers. Prices and the surcharge table load live from restoredraritytcg.com each time the app opens. The estimate is stored on the card (`cards.repair_estimate`) and in the note, and it is part of the customer's ticket total. PBG collects it at payment. Adjust later if Restored Rarity's final price differs. Sales tax is not applied to the repair amount.
-- **Amount owed:** a `repair_quote` already typed on the card (shown as "Quoted earlier", and not editable), otherwise the estimate. Staff cannot type a new quote. The only exception is **RR custom quote (cards over $3,000)** when the card has no estimate. That quote column stays in the database.
+- **Repair estimates on the iPad**: Restored Rarity's repair price + the card-value surcharge (none up to $250, 10% of value to $1,500, 12% through $5,000, custom quote above $5,000), then 10% off the total for PBG customers. Base repair prices still load live from restoredraritytcg.com each time the app opens. If that site's surcharge table still ends at $3,000, the iPad extends the last band through $5,000. The estimate is stored on the card (`cards.repair_estimate`) and in the note, and it is part of the customer's ticket total. PBG collects it at payment. Adjust later if Restored Rarity's final price differs. Sales tax is not applied to the repair amount.
+- **Amount owed:** a `repair_quote` already typed on the card (shown as "Quoted earlier", and not editable), otherwise the estimate. Staff cannot type a new quote. The only exception is **RR custom quote (cards over $5,000)** when the card has no estimate. That quote column stays in the database.
+- **Gem fee:** not charged at drop-off and not based on the raw declared value. When the card comes back, staff enter the graded value. The fee is $20 per full $2,000, rounded down, capped at $50,000 ($500), from `gem-fee.js`. Saving it adds the fee to the order total and applies the 70/30 split to that fee. Run `supabase/update-2026-11-30-gem-fee.sql` once so `cards.graded_value` exists. The magnetic slab case stays a separate $15 add-on.
 - **Repairs owed** are their own total, owed to Scott from check-in, not only after `repair_paid` is recorded. `repair_paid` is what was collected. Repairs are not inside Restored Rarity's service share (`rr_share`). **Owed to Restored Rarity** on an order and on the payout screens is the service share plus the repair amounts.
 - **Repair payouts** (staff portal > Payouts, at the top): amount PBG has paid Scott, the date, and an optional note. Still owed = repairs owed minus payouts recorded. The balance is visible to the owner and Restored Rarity. Recording, changing, or deleting a payout needs Scott's code. The database checks that code; hiding the form is not the lock. Shop staff cannot change the log without it. How Scott sets the code is in [HANDOFF.md](HANDOFF.md).
 - **Paid to Restored Rarity** (the section under Repair payouts): the service share, earned vs paid by year and month, plus repair amounts still unpaid. The payment log itself is the service share. Owners and Restored Rarity can log those service payments; only an owner can delete one.

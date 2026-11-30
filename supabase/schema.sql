@@ -140,8 +140,8 @@ create table if not exists public.orders (
   graded_count     int default 0,
   eval_count       int default 0,               -- full evaluations sold
   prep_count       int default 0,               -- preps sold
-  gem_count        int default 0,               -- gem services (graded cards over $4,000, magnetic case)
-  gem_fees         numeric(10,2) default 0,     -- $40 / $60 / $80 / $100 by declared value
+  gem_count        int default 0,               -- cards with a gem fee (from graded value, after return)
+  gem_fees         numeric(10,2) default 0,     -- $20 per full $2,000 of graded value, cap $50,000 ($500)
   grader_fees      numeric(10,2) default 0,     -- owed to the grading company
   pbg_share        numeric(10,2) default 0,     -- PBG's cut (split rules at the time of the order)
   rr_share         numeric(10,2) default 0,     -- Restored Rarity's cut
@@ -197,13 +197,14 @@ create table if not exists public.cards (
   clean           boolean not null default false,
   eval            boolean not null default false,
   repair          boolean not null default false,
-  gem             boolean not null default false,  -- gem service: declared over $4,000, magnetic case
-  gem_fee         numeric(10,2) default 0,
+  gem             boolean not null default false,  -- true when gem_fee > 0 (set after grading, not at drop-off)
+  gem_fee         numeric(10,2) default 0,         -- $20 per full $2,000 of graded_value, cap $50,000
+  graded_value    numeric(10,2),                   -- value after grading; staff enter this when the card comes back
   repair_note     text,
   front_path      text,
   back_path       text,
   eval_result     text,      -- pre-grade evaluation result from Restored Rarity
-  repair_quote    numeric(10,2), -- already-typed quote, or an over-$3,000 custom quote. Wins over the estimate when set.
+  repair_quote    numeric(10,2), -- already-typed quote, or an over-$5,000 custom quote. Wins over the estimate when set.
   repair_estimate numeric(10,2), -- check-in estimate: Restored Rarity price + value surcharge, then 10% off
   grade           text,      -- final grade, e.g. 'PSA 10'
   cert_number     text,
@@ -211,6 +212,7 @@ create table if not exists public.cards (
   unique (order_id, position)
 );
 alter table public.cards add column if not exists repair_estimate numeric(10,2);
+alter table public.cards add column if not exists graded_value numeric(10,2);
 
 create table if not exists public.stage_events (
   id                 bigserial primary key,
@@ -288,6 +290,7 @@ returns json language sql stable security definer set search_path = public as $$
     'cards', coalesce((select json_agg(json_build_object(
         'position', c.position, 'name', c.name, 'year', c.year, 'set_name', c.set_name, 'card_number', c.card_number,
         'variant', c.variant, 'category', c.category, 'clean', c.clean, 'eval', c.eval, 'repair', c.repair, 'gem', c.gem, 'gem_fee', c.gem_fee,
+        'graded_value', c.graded_value,
         'front_path', c.front_path, 'eval_result', c.eval_result, 'repair_quote', c.repair_quote,
         'repair_estimate', c.repair_estimate, 'repair_note', c.repair_note,
         'grade', c.grade, 'cert_number', c.cert_number, 'card_status', c.card_status,
@@ -470,7 +473,7 @@ alter table public.orders add column if not exists repair_paid_at     timestampt
 alter table public.orders add column if not exists repair_paid_method text;
 
 -- Amount owed for one repair card. An existing repair_quote wins (a quote typed
--- earlier, or an over-$3,000 custom quote). Otherwise the check-in estimate.
+-- earlier, or an over-$5,000 custom quote). Otherwise the check-in estimate.
 create or replace function public.card_repair_owed(p_repair boolean, p_estimate numeric, p_note text, p_quote numeric)
 returns numeric language sql immutable set search_path = public as $$
   select case
@@ -732,7 +735,7 @@ create table if not exists public.pricing (
   updated_at  timestamptz not null default now(),
   updated_by  text
 );
-insert into public.pricing (id, rules) values (1, '{"markup": 20, "evalPrice": 17, "prepPrice": 7, "gemTiers": [{"over": 4000, "fee": 40}, {"over": 6000, "fee": 60}, {"over": 8000, "fee": 80}, {"over": 10000, "fee": 100}], "magPrice": 15, "split": {"pbgPerGrade": 12, "rrPerGrade": 8, "pbgPerEval": 2, "pbgPerPrep": 2, "pbgGemPct": 70, "pbgMagPct": 100}, "pricesChecked": "Nov 9, 2026"}'::jsonb)
+insert into public.pricing (id, rules) values (1, '{"markup": 20, "evalPrice": 17, "prepPrice": 7, "magPrice": 15, "split": {"pbgPerGrade": 12, "rrPerGrade": 8, "pbgPerEval": 2, "pbgPerPrep": 2, "pbgGemPct": 70, "pbgMagPct": 100}, "pricesChecked": "Nov 9, 2026"}'::jsonb)
 on conflict (id) do update set rules = excluded.rules, updated_at = now(), updated_by = 'schema.sql';
 
 alter table public.pricing enable row level security;
