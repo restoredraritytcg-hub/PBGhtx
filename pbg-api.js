@@ -144,11 +144,12 @@
     return r2(base + Math.max(0, r2(due - (+order.repair_included || 0))));
   }
 
+  // Every submission stops at Restored Rarity between check-in and the grader.
+  // has_prep is paid prep or a full evaluation. It does not decide this path.
   function stageList(order, rows){
     rows = rows || DEFAULT_STAGES;
     const by = g => rows.filter(r => r.grader === g).sort((a,b) => a.position - b.position);
-    let list = by("*pre");
-    if(order.has_prep) list = list.concat(by("*partner"));
+    let list = by("*pre").concat(by("*partner"));
     if(order.grader && order.grader !== "None"){
       list = list.concat(by("*ship"));
       const own = by(order.grader);
@@ -181,6 +182,7 @@
       grader: s.grader, tier: s.tier || null, grade_each: t.gradeEach || 0, grader_fee_each: t.fee || 0,
       graded_count: t.gradedCards || 0, eval_count: t.evalCount || 0, prep_count: t.prepCount || 0, gem_count: t.gemCount || 0, gem_fees: round(t.gems), mag_count: t.magCount || 0, mag_fees: round(t.mags),
       grader_fees: round(t.graderFees), pbg_share: round(t.pbgShare), rr_share: round(t.rrShare),
+      // Paid prep or full evaluation. A repair-only order stays false. The stage path does not read this.
       has_prep: s.cards.some(c => c.clean || c.eval),
       auction_house: s.auction ? s.auction.house : null, auction_mode: s.auction ? s.auction.mode : null,
       payout_method: s.auction ? s.auction.payout : null, payout_details: s.auction ? (s.auction.payoutDetails || null) : null, rr_code: s.rrCode || null, if_low_grade: s.cards.some(c => c.eval) ? s.ifLowGrade : null,
@@ -540,7 +542,7 @@
         stage_events: [{ id: uuid(), stage: "checked_in", note: "Cards accepted at PBG by " + s.staff, created_at: s.createdAt, visible_to_customer: true, created_by_name: (st.staff && st.staff.name) || "iPad" }] };
       st.orders.unshift(o); dsave(st); return { id: o.id };
     },
-    async listOrders(){ const st = dget(); return clone(st.orders.filter(o => st.staff && (st.staff.role !== "partner" || o.has_prep)).map(o => ({ ...o, card_count: o.cards.length }))); },
+    async listOrders(){ const st = dget(); if(!st.staff) return []; return clone(st.orders.map(o => ({ ...o, card_count: o.cards.length }))); },
     async auctionOrders(){ const st = dget(); if(!st.staff || !["owner","staff"].includes(st.staff.role)) throw new Error("Only PBG staff can see auctions"); return clone(st.orders.filter(o => o.auction_house)); },
     async getOrder(id){ const o = dget().orders.find(x => x.id === id); if(!o) throw new Error("Order not found"); return clone(o); },
     async deleteOrder(id){ const st = dget(); if(!st.staff || st.staff.role !== "owner") throw new Error("Only an owner can delete orders"); st.orders = st.orders.filter(x => x.id !== id); dsave(st); },

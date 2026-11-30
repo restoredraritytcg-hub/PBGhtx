@@ -11,7 +11,7 @@ create extension if not exists pgcrypto;
 -- Create the user in Authentication > Users, then add a row here.
 --   role 'owner'   full access, can manage stages
 --   role 'staff'   full access to orders
---   role 'partner' Restored Rarity: sees and updates orders with prep work
+--   role 'partner' Restored Rarity: sees every submission and can set at_partner / prep_done only
 --   role 'web'     website editor only: Website section of the staff portal, no orders
 -- ---------------------------------------------------------------------
 create table if not exists public.staff (
@@ -41,7 +41,7 @@ $$;
 -- Grading stages. Each grading company has its own list.
 -- Special groups wrap every order:
 --   *pre      before anything (checked in at PBG)
---   *partner  only when the order has cleaning / evaluation / repair
+--   *partner  every submission, between check-in and the trip to the grader
 --   *ship     the trip to the grading company ({grader} is filled in)
 --   *generic  used for any grading company with no list of its own
 --   *post     after the cards come back
@@ -145,7 +145,7 @@ create table if not exists public.orders (
   grader_fees      numeric(10,2) default 0,     -- owed to the grading company
   pbg_share        numeric(10,2) default 0,     -- PBG's cut (split rules at the time of the order)
   rr_share         numeric(10,2) default 0,     -- Restored Rarity's cut
-  has_prep         boolean not null default false,
+  has_prep         boolean not null default false, -- paid prep or full evaluation. Does not control the stage path.
   if_low_grade     text,
   subtotal         numeric(10,2) default 0,
   tax              numeric(10,2) default 0,
@@ -162,6 +162,8 @@ create table if not exists public.orders (
   internal_notes   text,
   rr_code          text              -- Restored Rarity submission code for repair cards (e.g. RR-1042)
 );
+comment on column public.orders.has_prep is
+  'True when the order sold prep or a full evaluation (a card with clean or eval). It does not decide the stage path: every submission goes through at_partner and prep_done. A repair-only order stays false. The Prep badge, prep counts, pricing, and the paid-prep email use this flag.';
 alter table public.orders add column if not exists rr_code text;
 alter table public.orders add column if not exists mag_count int default 0;              -- matching magnetic slab cases sold ($15, handed over at pickup)
 alter table public.orders add column if not exists mag_fees  numeric(10,2) default 0;
@@ -265,7 +267,6 @@ begin
   if v_role is null then raise exception 'Not signed in as PBG staff'; end if;
   if v_role = 'partner' then
     if p_stage not in ('at_partner','prep_done') then raise exception 'Partners can only set prep stages'; end if;
-    if not exists (select 1 from public.orders where id = p_order and has_prep) then raise exception 'Order has no prep work'; end if;
   end if;
   if not exists (select 1 from public.grader_stages where code = p_stage) then raise exception 'Unknown stage %', p_stage; end if;
   update public.orders set current_stage = p_stage, updated_at = now(),
@@ -323,13 +324,13 @@ create policy stages_write on public.grader_stages for all to authenticated
 drop policy if exists orders_shop on public.orders;
 create policy orders_shop on public.orders for all to authenticated using (public.is_shop()) with check (public.is_shop());
 drop policy if exists orders_partner_read on public.orders;
-create policy orders_partner_read on public.orders for select to authenticated using (public.is_partner() and has_prep);
+create policy orders_partner_read on public.orders for select to authenticated using ((select public.is_partner()));
 
 drop policy if exists cards_shop on public.cards;
 create policy cards_shop on public.cards for all to authenticated using (public.is_shop()) with check (public.is_shop());
 drop policy if exists cards_partner on public.cards;
 create policy cards_partner on public.cards for select to authenticated
-  using (public.is_partner() and exists (select 1 from public.orders o where o.id = order_id and o.has_prep));
+  using ((select public.is_partner()));
 drop policy if exists cards_partner_update on public.cards;
 create policy cards_partner_update on public.cards for update to authenticated
   using (public.is_partner() and (clean or eval or repair)) with check (public.is_partner() and (clean or eval or repair));
@@ -338,9 +339,10 @@ drop policy if exists events_shop on public.stage_events;
 create policy events_shop on public.stage_events for select to authenticated using (public.is_shop());
 drop policy if exists events_partner on public.stage_events;
 create policy events_partner on public.stage_events for select to authenticated
-  using (public.is_partner() and exists (select 1 from public.orders o where o.id = order_id and o.has_prep));
+  using ((select public.is_partner()));
 
 grant execute on function public.get_order_status(uuid) to anon, authenticated;
+revoke all on function public.set_order_stage(uuid, text, text, boolean, boolean) from public, anon;
 grant execute on function public.set_order_stage(uuid, text, text, boolean, boolean) to authenticated;
 
 -- ---------------------------------------------------------------------

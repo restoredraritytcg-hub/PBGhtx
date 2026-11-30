@@ -12,7 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="../pbg-config.js?v=20261116a"></script>
 <script src="../gem-fee.js?v=20261130a"></script>
-<script src="../pbg-api.js?v=20261130a"></script>
+<script src="../pbg-api.js?v=20261130b"></script>
 <script src="../site-content.js?v=20261130a"></script>
 <script src="site-editor.js?v=20261125b"></script>
 <style>
@@ -397,7 +397,7 @@ function setupView(){
 const weakPin = p => /^(\d)\1+$/.test(p) || "0123456789012".includes(p) || "9876543210987".includes(p);
 
 /* ---------- team (owners): who can sign in, their role and PIN ---------- */
-const ROLE_INFO = { owner: "Owner: everything, including pricing, team and website", staff: "Staff: orders and pickups", partner: "Restored Rarity: prep orders only, no customer contact details", web: "Website: edits the website only" };
+const ROLE_INFO = { owner: "Owner: everything, including pricing, team and website", staff: "Staff: orders and pickups", partner: "Restored Rarity: every submission, and only the Restored Rarity stages, no customer contact details", web: "Website: edits the website only" };
 async function teamPage(){
   $("#app").innerHTML = `<div class="wrap"><div class="empty">Loading team…</div></div>`;
   let team; try{ team = await PBG.team(); }catch(e){ $("#app").innerHTML = `<div class="wrap"><div class="panel">Couldn't load the team: ${esc(e.message)}</div></div>`; return; }
@@ -468,7 +468,7 @@ function drawList(){
   const rows = base.filter(g[2]);
   const visibleGroups = me.role === "partner" ? GROUPS.filter(x => ["partner","shop","all"].includes(x[0])) : GROUPS;
   $("#app").innerHTML = `<div class="wrap">
-    <div class="top"><h1>${me.role === "partner" ? "Prep orders" : "Grading orders"}</h1>
+    <div class="top"><h1>Grading orders</h1>
       <input class="t search" id="q" placeholder="Search ticket, name, phone or grader order #" value="${esc(view.q)}"></div>
     <div class="groups">${visibleGroups.map(([k, l, f]) => `<button class="chip" data-g="${k}" aria-pressed="${view.group===k}">${l}<b>${base.filter(f).length}</b></button>`).join("")}</div>
     <div class="graders"><button class="chip" data-gr="all" aria-pressed="${view.grader==="all"}">All companies</button>${graders.map(x => `<button class="chip" data-gr="${esc(x)}" aria-pressed="${view.grader===x}">${x === "None" ? "Prep only" : esc(PBG.graderName(x))}</button>`).join("")}</div>
@@ -500,11 +500,12 @@ function drawBulk(){
   const el = $("#bulk"); if(!el) return;
   const sel = orders.filter(o => selected.has(o.id));
   if(!sel.length){ el.innerHTML = ""; return; }
-  const sameGrader = sel.every(o => o.grader === sel[0].grader && o.has_prep === sel[0].has_prep);
-  const opts = sameGrader ? PBG.stageList(sel[0], stages).filter(s => me.role !== "partner" || s.phase === "partner") : [];
+  const pathOf = o => PBG.stageList(o, stages).map(s => s.code).join("|");
+  const samePath = sel.every(o => pathOf(o) === pathOf(sel[0]));
+  const opts = samePath ? PBG.stageList(sel[0], stages).filter(s => me.role !== "partner" || s.phase === "partner") : [];
   el.innerHTML = `<div class="bulk"><b>${sel.length} selected</b>
-    ${sameGrader ? `<select class="t" id="bStage">${opts.map(s => `<option value="${s.code}">${esc(s.label)}</option>`).join("")}</select>
-      <button class="btn btn-red btn-sm" id="bGo">Move all to this stage</button>` : `<span style="opacity:.8;font-size:14px">To move orders together, select orders for the same grading company.</span>`}
+    ${samePath ? `<select class="t" id="bStage">${opts.map(s => `<option value="${s.code}">${esc(s.label)}</option>`).join("")}</select>
+      <button class="btn btn-red btn-sm" id="bGo">Move all to this stage</button>` : `<span style="opacity:.8;font-size:14px">To move orders together, select orders on the same stage path.</span>`}
     <button class="btn btn-sm" style="color:#fff;margin-left:auto" id="bClr">Clear</button></div>`;
   $("#bClr").onclick = () => { selected.clear(); drawList(); };
   const go = $("#bGo"); if(go) go.onclick = async () => {
@@ -594,12 +595,12 @@ async function detail(id){
       </div>
 
       <div class="panel cards"><h2 style="margin-bottom:12px">Cards (${o.cards.length})</h2>
-        ${o.cards.map(c => { const img = PBG.photoUrl(c.front_path); return `<div class="c" data-card="${c.id}">
+        ${o.cards.map(c => { const img = PBG.photoUrl(c.front_path); const paidPartner = c.clean || c.eval || c.repair; return `<div class="c" data-card="${c.id}">
           ${img ? `<a href="${esc(img)}" target="_blank" rel="noopener"><img src="${esc(img)}" alt="${esc(c.name)} front"></a>` : `<div class="noimg">No photo</div>`}
           <div><h3>${c.position}. ${esc(c.name)}</h3>
             <small style="color:var(--steel)">${esc([c.category, c.year, c.set_name, c.card_number && "#" + c.card_number, c.variant].filter(Boolean).join(", "))}. Declared ${money(c.declared_value)} (raw card value only)</small>
             <div class="tags">${(+c.gem_fee || c.gem) ? `<span class="tag" style="background:#FFF4CC;color:#7A5A00">Gem fee ${c.gem_fee ? money(c.gem_fee) : ""}</span>` : ""}${c.mag_case ? '<span class="tag" style="background:#E6EEF8;color:#1F3B63">Mag slab case: hand over at pickup</span>' : ""}${c.eval ? '<span class="tag">Full evaluation</span>' : ""}${c.clean ? '<span class="tag">Prep</span>' : ""}${c.repair ? `<span class="tag">Restored Rarity repair${c.repair_note ? ": " + esc(c.repair_note) : ""}</span>` : ""}</div>
-            <div class="cf">
+            ${partner && !paidPartner ? "" : `<div class="cf">
               ${c.eval || partner ? `<label class="f wide">Full evaluation result<input class="t" data-f="eval_result" value="${esc(c.eval_result)}" placeholder="e.g. Strong 9, light edge wear"></label>` : ""}
               ${repairPriceField(c)}
               ${partner || o.grader === "None" ? "" : `<label class="f">Graded value $<input class="t" data-f="graded_value" data-gem-for="${esc(c.id)}" type="number" inputmode="decimal" min="0" step="1" value="${esc(c.graded_value ?? "")}" placeholder="Value after grading"></label>
@@ -610,7 +611,7 @@ async function detail(id){
               ${o.auction_house ? `<label class="f">Hammer price $<input class="t" data-f="hammer_price" type="number" inputmode="decimal" value="${esc(c.hammer_price)}"></label>
               <label class="f">Auction lot link<input class="t" data-f="auction_lot_url" value="${esc(c.auction_lot_url)}" placeholder="https://…"></label>` : ""}`}
               <div style="align-self:end"><button class="btn btn-ink btn-sm" data-save="${c.id}">Save card</button></div>
-            </div></div></div>`; }).join("")}
+            </div>`}</div></div>`; }).join("")}
       </div>
     </div>
 
