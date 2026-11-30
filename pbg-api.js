@@ -65,7 +65,9 @@
     const m = String(c.repair_note || "").match(/est\. \$([0-9.]+)/);
     return m ? r2(m[1]) : null;
   }
-  // Amount owed for one repair. An existing repair_quote (typed earlier, or an over-$3,000
+  // Raw value above this has no repair estimate. Staff enter a custom quote instead.
+  const REPAIR_CUSTOM_OVER = 5000;
+  // Amount owed for one repair. An existing repair_quote (typed earlier, or an over-$5,000
   // custom quote) is the amount. Otherwise the check-in estimate.
   function cardRepairDue(c){
     if(!c || !c.repair) return { amount: 0, source: "none", estimate: null, quote: null };
@@ -76,12 +78,52 @@
     if(estimate != null) return { amount: estimate, source: "estimate", estimate, quote: null };
     return { amount: 0, source: "none", estimate: null, quote: null };
   }
-  // The only new quote staff can type: no estimate, and the card is over Restored Rarity's $3,000 table.
+  // The only new quote staff can type: no estimate, and the card is over the $5,000 table.
   function customRepairCard(c){
     if(!c || !c.repair) return false;
     const due = cardRepairDue(c);
     if(due.source === "legacy" || due.source === "estimate") return false;
-    return (+c.declared_value > 3000) || /custom quote/i.test(String(c.repair_note || ""));
+    return (+c.declared_value > REPAIR_CUSTOM_OVER) || /custom quote/i.test(String(c.repair_note || ""));
+  }
+  // Gem fee from gem-fee.js. Blank graded value on a card that never had one leaves a
+  // legacy drop-off fee alone. A number (including 0) replaces the fee and the order balance.
+  function gemFeeFor(value){
+    if(!window.PBGGem || typeof PBGGem.gemFeeFor !== "function") throw new Error("Gem fee formula is missing (gem-fee.js).");
+    return PBGGem.gemFeeFor(value);
+  }
+  function gemAdjustment(order, card, gradedValue, pbgGemPct){
+    if(!order || !card) throw new Error("That card is not on this order.");
+    const blank = gradedValue == null || gradedValue === "";
+    const had = card.graded_value != null && card.graded_value !== "";
+    if(blank && !had) return null;
+    const value = blank ? null : r2(gradedValue);
+    if(value != null && (!isFinite(value) || value < 0)) throw new Error("Enter a graded value of 0 or more.");
+    const grading = order.grader && order.grader !== "None";
+    const fee = grading && value != null ? gemFeeFor(value) : 0;
+    const oldFee = +card.gem_fee || 0;
+    const delta = r2(fee - oldFee);
+    const cards = (order.cards || []).map(c => c.id === card.id ? { ...c, gem_fee: fee } : c);
+    const gemFees = r2(cards.reduce((a, c) => a + (+c.gem_fee || 0), 0));
+    const gemCount = cards.filter(c => +c.gem_fee > 0).length;
+    const repair = +order.repair_included || 0;
+    const pretax = r2((+order.subtotal || 0) - repair);
+    const taxRate = pretax > 0 ? (+order.tax || 0) / pretax : 0;
+    const taxDelta = r2(delta * taxRate);
+    const pct = pbgGemPct == null || pbgGemPct === "" || !isFinite(+pbgGemPct) ? 70 : +pbgGemPct;
+    const pbgDelta = r2(delta * pct / 100);
+    const rrDelta = r2(delta * (100 - pct) / 100);
+    const orderPatch = {
+      gem_fees: gemFees, gem_count: gemCount,
+      tax: r2((+order.tax || 0) + taxDelta),
+      total: r2((+order.total || 0) + delta + taxDelta),
+      pbg_share: r2((+order.pbg_share || 0) + pbgDelta),
+      rr_share: r2((+order.rr_share || 0) + rrDelta)
+    };
+    if(order.subtotal != null && order.subtotal !== "") orderPatch.subtotal = r2((+order.subtotal || 0) + delta);
+    return {
+      cardPatch: { graded_value: value, gem_fee: fee, gem: fee > 0 },
+      orderPatch, fee, delta, pct
+    };
   }
   function orderRepairAmount(cards){
     const rows = (cards || []).filter(c => c.repair).map(cardRepairDue);
@@ -375,7 +417,7 @@
   };
 
   /* =================== DEMO (sample data in this browser) =================== */
-  const DKEY = "pbg.demo.v17";
+  const DKEY = "pbg.demo.v18";
   // Demo only. The live code is a hash in Supabase, set by Scott. This string does nothing once Supabase is connected.
   const DEMO_REPAIR_CODE = "demo-repairs";
   const ph = (bg, fg, label) => "data:image/svg+xml;utf8," + encodeURIComponent(
@@ -429,20 +471,19 @@
   function priceDemo(o){
     const fee = (DEMO_FEES[o.grader] || {})[o.tier] || 0, g = o.grader === "None" ? 0 : o.cards.length;
     const ev = o.cards.filter(c => c.eval).length, pr = o.cards.filter(c => c.clean).length, r2 = n => Math.round(n * 100) / 100;
-    const gf = v => [[10000,100],[8000,80],[6000,60],[4000,40]].find(([over]) => v > over)?.[1] || 0;
-    o.cards.forEach(c => { c.gem_fee = g ? gf(+c.declared_value || 0) : 0; c.gem = c.gem_fee > 0; });
-    const gm = o.cards.filter(c => c.gem).length, gemFees = o.cards.reduce((a, c) => a + c.gem_fee, 0);
+    // Gem is not priced from the raw declared value. Staff enter graded_value later.
+    o.cards.forEach(c => { c.gem_fee = 0; c.gem = false; c.graded_value = null; });
     const repairs = orderRepairAmount(o.cards).amt;
-    Object.assign(o, { grader_fee_each: fee, grade_each: g ? r2(fee + 20) : 0, graded_count: g, eval_count: ev, prep_count: pr, gem_count: gm, gem_fees: gemFees, grader_fees: r2(fee * g),
-      pbg_share: r2(g * 12 + ev * 2 + pr * 2 + gemFees * 0.7), rr_share: r2(g * 8 + ev * 15 + pr * 5 + gemFees * 0.3),
-      repair_included: repairs, total: r2((g ? (fee + 20) * g : 0) + ev * 17 + pr * 7 + gemFees + repairs), tax: 0 });
+    Object.assign(o, { grader_fee_each: fee, grade_each: g ? r2(fee + 20) : 0, graded_count: g, eval_count: ev, prep_count: pr, gem_count: 0, gem_fees: 0, grader_fees: r2(fee * g),
+      pbg_share: r2(g * 12 + ev * 2 + pr * 2), rr_share: r2(g * 8 + ev * 15 + pr * 5),
+      repair_included: repairs, total: r2((g ? (fee + 20) * g : 0) + ev * 17 + pr * 7 + repairs), tax: 0 });
     return o;
   }
   function dload(){ try{ const v = JSON.parse(localStorage.getItem(DKEY)); if(v) return v; }catch(e){}
     const orders = seed().map(priceDemo);
     const marcus = orders.find(o => o.ticket === "PBG-261021-K7Q");
     const s = { orders, repairPayouts: marcus ? [{ id: "demo-rp-1", paid_on: String(marcus.repair_paid_at).slice(0, 10), amount: 54, note: "Zelle, first repair batch", created_by: "Scott", created_at: marcus.repair_paid_at }] : [], staff: null, pricing: { rules: { markup: 20, evalPrice: 17, prepPrice: 7,
-      gemTiers: [{ over: 4000, fee: 40 }, { over: 6000, fee: 60 }, { over: 8000, fee: 80 }, { over: 10000, fee: 100 }], magPrice: 15,
+      magPrice: 15,
       split: { pbgPerGrade: 12, rrPerGrade: 8, pbgPerEval: 2, pbgPerPrep: 2, pbgGemPct: 70, pbgMagPct: 100 }, pricesChecked: "Nov 9, 2026" }, graders: null, updated_at: null, updated_by: null } };
     dsave(s); return s; }
   function dsave(s){ try{ localStorage.setItem(DKEY, JSON.stringify(s)); }catch(e){ demoMem = s; } }
@@ -633,6 +674,7 @@
     demoTokens: () => impl.demoTokens ? impl.demoTokens() : [],
     resetDemo: () => impl.resetDemo && impl.resetDemo(),
     stageList, graderName, statusUrl, newToken: uuid, DEFAULT_STAGES,
-    cardRepairDue, customRepairCard, orderRepairAmount, customerTotal
+    cardRepairDue, customRepairCard, orderRepairAmount, customerTotal,
+    REPAIR_CUSTOM_OVER, gemFeeFor, gemAdjustment
   };
 })();

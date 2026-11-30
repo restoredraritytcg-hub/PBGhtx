@@ -31,8 +31,8 @@ Demo mode (no Supabase URL) uses the code `demo-repairs`. That string is not the
 PBG collects the repair from the customer at payment (drop-off or pickup), as part of the ticket total. The amount for each repair card is:
 
 - **Quoted earlier:** `cards.repair_quote` when a quote was already typed on that card. That amount is kept. Staff cannot change it. New cards do not get a typed quote.
-- **Otherwise the check-in estimate:** `cards.repair_estimate`, or `est. $X` in `cards.repair_note` until the column is filled. The estimate is Restored Rarity's Base ($35) or Major ($50) repair, plus the value surcharge (0% up to $250, 10% for $251–$1,500, 12% for $1,501–$3,000, rounded up to the dollar), then 10% off. Cards over $3,000 have no estimate.
-- **Over $3,000 only:** staff can enter **RR custom quote (cards over $3,000)**. That saved quote is the amount.
+- **Otherwise the check-in estimate:** `cards.repair_estimate`, or `est. $X` in `cards.repair_note` until the column is filled. The estimate is Restored Rarity's Base ($35) or Major ($50) repair, plus the value surcharge (0% up to $250, 10% for $251–$1,500, 12% for $1,501–$5,000, rounded up to the dollar), then 10% off. Raw cards over $5,000 have no estimate.
+- **Over $5,000 only:** staff can enter **RR custom quote (cards over $5,000)**. That saved quote is the amount.
 
 **Repairs owed** is that amount, from check-in, not only after someone records `orders.repair_paid`. **Repairs collected** is `orders.repair_paid`, the collected figure. The "Customer paid the repairs at PBG" box starts at the amount owed.
 
@@ -53,7 +53,9 @@ When a PBG check-in has prep, a pre-grade evaluation, or a repair, the iPad open
 
 The staff portal shows both: "Restored Rarity order RR-… is tied to PBG ticket PBG-…". A retry does not open a second Restored Rarity order. Orders that were already sent before this change are left as they are.
 
-Prep and pre-grade evaluation are paid at PBG. The Restored Rarity order is the work ticket. The repair estimate is also collected at PBG at payment. Adjust later if Restored Rarity's final price differs. A card over $3,000 waits for the custom quote.
+Prep and pre-grade evaluation are paid at PBG. The Restored Rarity order is the work ticket. The repair estimate is also collected at PBG at payment. Adjust later if Restored Rarity's final price differs. A raw card over $5,000 waits for the custom quote.
+
+The gem fee is not charged at drop-off. When a graded card comes back, staff enter its graded value on the order. The fee is $20 for every full $2,000 of that value, rounded down, capped at $50,000 ($500). It is added to the ticket balance then, and the 70/30 PBG / Restored Rarity split applies to that fee. Run `supabase/update-2026-11-30-gem-fee.sql` before using the graded-value field on the live project.
 
 ## 10Point footer credit
 

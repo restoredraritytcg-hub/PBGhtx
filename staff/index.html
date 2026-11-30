@@ -11,8 +11,9 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="../pbg-config.js?v=20261116a"></script>
-<script src="../pbg-api.js?v=20261125a"></script>
-<script src="../site-content.js?v=20261116a"></script>
+<script src="../gem-fee.js?v=20261130a"></script>
+<script src="../pbg-api.js?v=20261130a"></script>
+<script src="../site-content.js?v=20261130a"></script>
 <script src="site-editor.js?v=20261125b"></script>
 <style>
 :root{--ink:#141414;--red:#E31B23;--paper:#F4F4F2;--white:#fff;--steel:#666D7A;--line:#DADDE2;--green:#1C7C47;--amber:#9A5B00;--violet:#5B3FA8}
@@ -451,15 +452,15 @@ function drawBulk(){
 
 /* Quote field: hidden when the card has an estimate. An existing quote stays
    read-only ("Quoted earlier") and is the amount. The only editor is an
-   over-$3,000 card with no estimate. */
+   over-$5,000 card with no estimate. */
 function repairPriceField(c){
   if(!c.repair) return "";
   const due = PBG.cardRepairDue(c);
   if(due.source === "legacy") return `<p class="f" style="margin:0">Quoted earlier<b style="display:block;font-size:16px">${money(due.amount)}</b><small style="color:var(--steel);font-weight:500">This quote was already on the card, so it is the amount owed. The check-in estimate is ${money(due.estimate)}.</small></p>`;
-  if(PBG.customRepairCard(c)) return `<label class="f">RR custom quote (cards over $3,000) $<input class="t" data-f="repair_quote" type="number" inputmode="decimal" value="${esc(c.repair_quote ?? "")}"></label>`;
+  if(PBG.customRepairCard(c)) return `<label class="f">RR custom quote (cards over $${Number(PBG.REPAIR_CUSTOM_OVER).toLocaleString("en-US")}) $<input class="t" data-f="repair_quote" type="number" inputmode="decimal" value="${esc(c.repair_quote ?? "")}"></label>`;
   if(due.source === "custom") return `<p class="f" style="margin:0">Quoted earlier<b style="display:block;font-size:16px">${money(due.amount)}</b><small style="color:var(--steel);font-weight:500">This quote was already on the card, so it is the amount owed.</small></p>`;
   if(due.source === "estimate") return `<p class="f" style="margin:0">Repair estimate<b style="display:block;font-size:16px">${money(due.amount)}</b><small style="color:var(--steel);font-weight:500">Collected at PBG. Adjust later if Restored Rarity's final price differs.</small></p>`;
-  return `<p class="f" style="margin:0">Repair<small style="display:block;color:var(--steel);font-weight:500">No estimate on this card. A quote can be entered only for a Restored Rarity custom quote over $3,000.</small></p>`;
+  return `<p class="f" style="margin:0">Repair<small style="display:block;color:var(--steel);font-weight:500">No estimate on this card. A quote can be entered only for a Restored Rarity custom quote over $${Number(PBG.REPAIR_CUSTOM_OVER).toLocaleString("en-US")}.</small></p>`;
 }
 
 /* ---------- order detail ---------- */
@@ -499,7 +500,8 @@ async function detail(id){
           ${partner ? "" : `<div><span>Pay the customer by</span><b>${esc(o.payout_method || "Not set")}${o.payout_details ? ": " + esc(o.payout_details) : ""}</b></div>
           <div><span>Hammer total, owed to customer</span><b>${money(hammer)}</b></div>`}` : ""}
           ${o.if_low_grade ? `<div><span>If evaluation is low</span><b>${esc({call:"Call customer first",submit:"Submit anyway",return:"Return ungraded"}[o.if_low_grade] || o.if_low_grade)}</b></div>` : ""}
-          ${partner ? "" : `<div><span>Total</span><b>${money(cust)} ${o.payment_when === "pickup" ? "due at pickup" : "paid at drop-off"}</b>${rep.amt ? `<small style="display:block;color:var(--steel);font-size:12px">Includes repairs.</small>` : ""}</div>`}
+          ${partner ? "" : `<div><span>Total</span><b>${money(cust)} ${o.payment_when === "pickup" ? "due at pickup" : ((+o.gem_fees || 0) ? "on the ticket" : "paid at drop-off")}</b>${rep.amt ? `<small style="display:block;color:var(--steel);font-size:12px">Includes repairs.</small>` : ""}${(+o.gem_fees || 0) && o.payment_when !== "pickup" ? `<small style="display:block;color:var(--steel);font-size:12px">Drop-off payment did not include the gem fee. Collect ${money(o.gem_fees)} at pickup.</small>` : ""}</div>`}
+          ${o.grader && o.grader !== "None" ? `<div><span>Gem fees</span><b id="gemFees">${money(o.gem_fees || 0)}</b><small style="display:block;color:var(--steel);font-size:12px">${(+o.gem_fees || 0) ? `Added after grading from the graded value (${o.gem_count || 0} card${+o.gem_count === 1 ? "" : "s"}). Included in the total. $20 per full $2,000, cap $50,000.` : "None yet. Enter each card's graded value when it comes back. Not charged at drop-off."}</small></div>` : ""}
           ${rep.cards ? `<div><span>Restored Rarity repairs (${rep.cards})</span><b>${rep.amt ? money(rep.amt) : "Not priced yet"}</b><small style="display:block;color:var(--steel);font-size:12px">${rep.legacy ? "Includes a quote entered earlier. " : ""}${rep.estimated ? "Estimate with PBG's 10% off. " : ""}Collected at PBG at payment. Adjust later if Restored Rarity's final price differs.</small></div>
           ${o.repair_paid ? `<div><span>Repairs collected</span><b>${money(o.repair_paid)}</b><small style="display:block;color:var(--steel);font-size:12px">${o.repair_paid_method ? esc(o.repair_paid_method) + ", " : ""}${fmtDate(o.repair_paid_at)}. Recorded collection. The amount owed is the earlier quote or the estimate.</small></div>` : ""}` : ""}
           ${me.role === "owner" ? `<div><span>Owed to ${o.grader === "None" ? "grader" : esc(PBG.graderName(o.grader))}</span><b>${money(o.grader_fees)}</b></div><div><span>PBG share</span><b>${money(o.pbg_share)}</b></div>` : ""}
@@ -529,11 +531,13 @@ async function detail(id){
         ${o.cards.map(c => { const img = PBG.photoUrl(c.front_path); return `<div class="c" data-card="${c.id}">
           ${img ? `<a href="${esc(img)}" target="_blank" rel="noopener"><img src="${esc(img)}" alt="${esc(c.name)} front"></a>` : `<div class="noimg">No photo</div>`}
           <div><h3>${c.position}. ${esc(c.name)}</h3>
-            <small style="color:var(--steel)">${esc([c.category, c.year, c.set_name, c.card_number && "#" + c.card_number, c.variant].filter(Boolean).join(", "))}. Declared ${money(c.declared_value)}</small>
-            <div class="tags">${c.gem ? `<span class="tag" style="background:#FFF4CC;color:#7A5A00">Gem service ${c.gem_fee ? money(c.gem_fee) : ""} + mag case</span>` : ""}${c.mag_case ? '<span class="tag" style="background:#E6EEF8;color:#1F3B63">Mag slab case: hand over at pickup</span>' : ""}${c.eval ? '<span class="tag">Full evaluation</span>' : ""}${c.clean ? '<span class="tag">Prep</span>' : ""}${c.repair ? `<span class="tag">Restored Rarity repair${c.repair_note ? ": " + esc(c.repair_note) : ""}</span>` : ""}</div>
+            <small style="color:var(--steel)">${esc([c.category, c.year, c.set_name, c.card_number && "#" + c.card_number, c.variant].filter(Boolean).join(", "))}. Declared ${money(c.declared_value)} (raw card value only)</small>
+            <div class="tags">${(+c.gem_fee || c.gem) ? `<span class="tag" style="background:#FFF4CC;color:#7A5A00">Gem fee ${c.gem_fee ? money(c.gem_fee) : ""}</span>` : ""}${c.mag_case ? '<span class="tag" style="background:#E6EEF8;color:#1F3B63">Mag slab case: hand over at pickup</span>' : ""}${c.eval ? '<span class="tag">Full evaluation</span>' : ""}${c.clean ? '<span class="tag">Prep</span>' : ""}${c.repair ? `<span class="tag">Restored Rarity repair${c.repair_note ? ": " + esc(c.repair_note) : ""}</span>` : ""}</div>
             <div class="cf">
               ${c.eval || partner ? `<label class="f wide">Full evaluation result<input class="t" data-f="eval_result" value="${esc(c.eval_result)}" placeholder="e.g. Strong 9, light edge wear"></label>` : ""}
               ${repairPriceField(c)}
+              ${partner || o.grader === "None" ? "" : `<label class="f">Graded value $<input class="t" data-f="graded_value" data-gem-for="${esc(c.id)}" type="number" inputmode="decimal" min="0" step="1" value="${esc(c.graded_value ?? "")}" placeholder="Value after grading"></label>
+              <p data-gem-out style="grid-column:1/-1;margin:0;color:var(--steel);font-size:13px;font-weight:650"></p>`}
               ${partner ? "" : `<label class="f">Grade<input class="t" data-f="grade" value="${esc(c.grade)}" placeholder="${esc(o.grader === "None" ? "" : "e.g. " + PBG.graderName(o.grader) + " 10")}"></label>
               <label class="f">Cert number<input class="t" data-f="cert_number" value="${esc(c.cert_number)}"></label>
               <label class="f">Card status<input class="t" data-f="card_status" value="${esc(c.card_status)}" placeholder="e.g. Pulled, returned ungraded"></label>
@@ -644,10 +648,39 @@ async function detail(id){
     if(target >= 0 && target < s.idx && !await confirmBox("Move this order back?", `It will go back to "${s.list[target].label}". The customer will see the change.`, "Move back")) return;
     setStage(code, $("#setPick"));
   };
+  document.querySelectorAll("[data-gem-for]").forEach(input => {
+    const out = input.closest(".cf").querySelector("[data-gem-out]");
+    const show = () => {
+      if(!out) return;
+      const raw = input.value.trim();
+      if(raw === ""){ out.textContent = "No gem fee until a graded value is entered. Not charged at drop-off."; return; }
+      const fee = PBG.gemFeeFor(raw);
+      out.textContent = `Gem fee ${money(fee)}. $20 for every full $2,000 of this graded value, rounded down, capped at $50,000 ($500 max). Added to the order balance when you save.`;
+    };
+    input.addEventListener("input", show); show();
+  });
   document.querySelectorAll("[data-save]").forEach(b => b.onclick = async () => {
     const box = b.closest("[data-card]"), patch = {};
     box.querySelectorAll("[data-f]").forEach(i => patch[i.dataset.f] = i.type === "number" ? (i.value === "" ? null : +i.value) : (i.value.trim() || null));
-    b.disabled = true; try{ await PBG.updateCard(box.dataset.card, patch); toast("Card saved"); }catch(e){ toast(e.message); } b.disabled = false;
+    const card = o.cards.find(c => c.id === box.dataset.card);
+    let orderPatch = null, feeNote = "";
+    if(Object.prototype.hasOwnProperty.call(patch, "graded_value")){
+      try{
+        let pct = 70;
+        try{ const pricing = await PBG.getPricing(); if(pricing && pricing.rules && pricing.rules.split && pricing.rules.split.pbgGemPct != null) pct = pricing.rules.split.pbgGemPct; }catch(_){}
+        const adj = PBG.gemAdjustment(o, card, patch.graded_value, pct);
+        if(adj){ Object.assign(patch, adj.cardPatch); orderPatch = adj.orderPatch; feeNote = ` Gem fee ${money(adj.fee)} on this order.`; }
+        else delete patch.graded_value;
+      }catch(e){ toast(e.message); return; }
+    }
+    b.disabled = true;
+    try{
+      await PBG.updateCard(box.dataset.card, patch);
+      if(orderPatch) await PBG.updateOrder(o.id, orderPatch);
+      toast("Card saved." + feeNote);
+      if(orderPatch) detail(o.id);
+    }catch(e){ toast(/graded_value/.test(e.message) ? "Graded value needs a database update. Run supabase/update-2026-11-30-gem-fee.sql in the Supabase SQL editor. Nothing was saved." : e.message); }
+    b.disabled = false;
   });
   const cp = $("#copy"); if(cp) cp.onclick = async () => { try{ await navigator.clipboard.writeText(link); toast("Link copied"); }catch(e){ $("#lnk").select(); toast("Select the link and copy it"); } };
   const lt = $("#letter"); if(lt) lt.onclick = () => finalNoticeLetter(o);
@@ -989,7 +1022,7 @@ async function payouts(){
     <div style="margin-top:14px;display:flex;gap:10px"><button class="btn btn-line btn-sm" id="pcsv">Copy as CSV</button></div>
     <p style="color:var(--steel);font-size:14px;margin-top:12px" id="splitNote"></p>`;
   PBG.getPricing().then(p => { const r = p && p.rules; if(!r) return; const sp = r.split, m = n => "$" + (+n).toFixed(0);
-    $("#splitNote").textContent = `Current split: ${m(sp.pbgPerGrade)} PBG and ${m(sp.rrPerGrade)} Restored Rarity per graded card (${m(r.markup)} handling); full evaluation ${m(r.evalPrice)} (PBG ${m(sp.pbgPerEval)}, Restored Rarity ${m(r.evalPrice - sp.pbgPerEval)}); prep ${m(r.prepPrice)} (PBG ${m(sp.pbgPerPrep)}, Restored Rarity ${m(r.prepPrice - sp.pbgPerPrep)}); gem service ${r.gemTiers.map(t => m(t.fee) + " over " + m(t.over)).join(", ")} (PBG ${sp.pbgGemPct}%, Restored Rarity ${100 - sp.pbgGemPct}%); magnetic slab case ${m(r.magPrice ?? 15)} (PBG ${sp.pbgMagPct ?? 100}%${(sp.pbgMagPct ?? 100) < 100 ? ", Restored Rarity " + (100 - sp.pbgMagPct) + "%" : ""}). The order system calculates the shares when each order comes in, and past orders keep theirs. Sales tax isn't part of the split.`; }).catch(() => {});
+    $("#splitNote").textContent = `Current split: ${m(sp.pbgPerGrade)} PBG and ${m(sp.rrPerGrade)} Restored Rarity per graded card (${m(r.markup)} handling); full evaluation ${m(r.evalPrice)} (PBG ${m(sp.pbgPerEval)}, Restored Rarity ${m(r.evalPrice - sp.pbgPerEval)}); prep ${m(r.prepPrice)} (PBG ${m(sp.pbgPerPrep)}, Restored Rarity ${m(r.prepPrice - sp.pbgPerPrep)}); gem fee $20 per full $2,000 of graded value, up to $50,000 (max $500), charged when the card comes back (PBG ${sp.pbgGemPct}%, Restored Rarity ${100 - sp.pbgGemPct}%); magnetic slab case ${m(r.magPrice ?? 15)} (PBG ${sp.pbgMagPct ?? 100}%${(sp.pbgMagPct ?? 100) < 100 ? ", Restored Rarity " + (100 - sp.pbgMagPct) + "%" : ""}). Drop-off shares are calculated when the order comes in. A gem fee added later uses the same gem percentage on that fee only. Sales tax isn't part of the split.`; }).catch(() => {});
   $("#pcsv").onclick = async () => {
     const head = ["Ticket","Date","Company","Level","Graded","Full evals","Preps","Gem services","Mag cases"].concat(partner ? ["Restored Rarity services","Repairs owed","Repairs collected","Owed to Restored Rarity"] : ["Total","Tax","Grader fees","PBG","Restored Rarity services","Repairs owed","Repairs collected","Owed to Restored Rarity"]);
     const lines = [head].concat(rows.map(r => [r.ticket, r.created_at.slice(0,10), r.grader, r.tier || "", r.graded_count, r.eval_count, r.prep_count, r.gem_count || 0, r.mag_count || 0]

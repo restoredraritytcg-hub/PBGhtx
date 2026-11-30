@@ -13,10 +13,11 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <script src="../pbg-config.js?v=20261116a"></script>
-<script src="../pbg-api.js?v=20261125a"></script>
-<script src="../terms.js?v=20261125a"></script>
+<script src="../gem-fee.js?v=20261130a"></script>
+<script src="../pbg-api.js?v=20261130a"></script>
+<script src="../terms.js?v=20261130a"></script>
 <script src="cardsearch.js?v=20261125b"></script>
-<script src="rr-push.js?v=20261125a"></script>
+<script src="rr-push.js?v=20261130a"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
@@ -235,9 +236,8 @@ const DEFAULTS = {
   markup: 20,                           // added to every graded card
   evalPrice: 17,                        // Full evaluation with magnification (Restored Rarity)
   prepPrice: 7,                         // Prep only: cleaning and grading prep (Restored Rarity)
-  // Gem service for high-value graded cards (includes a magnetic case). Highest tier the declared value passes applies.
-  gemTiers: [ { over: 4000, fee: 40 }, { over: 6000, fee: 60 }, { over: 8000, fee: 80 }, { over: 10000, fee: 100 } ],
-  // Matching magnetic slab case, handed over with the slab at pickup. Graded cards only; gem cards already include one.
+  // Gem fee is not charged here. Staff enter the graded value when the card comes back (gem-fee.js).
+  // Matching magnetic slab case, handed over with the slab at pickup. Graded cards only. $15, its own add-on.
   magPrice: 15,
   // Profit split, saved on every order. Restored Rarity gets the rest of each add-on price.
   split: { pbgPerGrade: 12, rrPerGrade: 8, pbgPerEval: 2, pbgPerPrep: 2, pbgGemPct: 70, pbgMagPct: 100 },
@@ -299,7 +299,7 @@ const LS = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ return false; } }
 };
-const SETTINGS_VERSION = 16;   // bump when DEFAULTS prices/companies change shape
+const SETTINGS_VERSION = 17;   // bump when DEFAULTS prices/companies change shape
 let settings = (() => {
   const saved = LS.get("pbg.settings", {}) || {};
   if(saved.version !== SETTINGS_VERSION){   // older saved prices: keep employees and PIN only
@@ -416,34 +416,27 @@ function autoTier(){
   const from = sub.tier; sub.tier = next.name;
   return { moved: true, text: `Moved up from ${from} to ${next.name} (${money(tierPrice(next))} per card) because ${big ? big.name : "a card"} is declared at ${money(top).replace(".00","")}, over the ${from} limit of ${money(cur.max).replace(".00","")}.` };
 }
-// Gem service: graded cards declared above the threshold (+fee, magnetic case included)
-function gemFeeFor(value){
-  let fee = 0; for(const t of (settings.gemTiers || [])) if((+value || 0) > +t.over) fee = Math.max(fee, +t.fee || 0);
-  return fee;
-}
-const gemFee = c => (sub && sub.grader && sub.grader !== "None") ? gemFeeFor(c.value) : 0;
-const isGem = c => gemFee(c) > 0;
-const canMag = c => !(sub && sub.auction) && !!(sub && sub.grader && sub.grader !== "None") && !isGem(c);
+// Magnetic case is its own add-on. The gem fee is not added at drop-off.
+const canMag = c => !(sub && sub.auction) && !!(sub && sub.grader && sub.grader !== "None");
 const hasMag = c => !!c.mag && canMag(c);
-const gemMin = () => Math.min(...(settings.gemTiers || [{ over: Infinity }]).map(t => +t.over));
+const repairCap = () => { const t = (window.RR && RR.surcharge && RR.surcharge()) || []; return t.length ? +t[t.length - 1].upTo : 5000; };
 const tierPrice = t => Math.round(((+t.fee || 0) + (+settings.markup || 0)) * 100) / 100;
 function calc(){
   const t = tierObj(), grading = !!(sub.grader && sub.grader !== "None" && t);
   const fee = grading ? +t.fee : 0, markup = grading ? +settings.markup : 0, gradeEach = grading ? tierPrice(t) : 0;
-  let gradedCards = 0, prepCount = 0, evalCount = 0, repairs = 0, gemCount = 0, gemTotal = 0, magCount = 0;
-  for(const c of sub.cards){ if(grading) gradedCards++; if(c.clean) prepCount++; if(c.eval) evalCount++; if(c.repair) repairs++; const gf = gemFee(c); if(gf){ gemCount++; gemTotal += gf; } if(grading && hasMag(c)) magCount++; }
+  let gradedCards = 0, prepCount = 0, evalCount = 0, repairs = 0, magCount = 0;
+  for(const c of sub.cards){ if(grading) gradedCards++; if(c.clean) prepCount++; if(c.eval) evalCount++; if(c.repair) repairs++; if(grading && hasMag(c)) magCount++; }
   const r2 = n => Math.round(n * 100) / 100, sp = settings.split || {};
   const gradingTotal = r2(gradeEach * gradedCards), cleaning = r2(prepCount * settings.prepPrice), evals = r2(evalCount * settings.evalPrice);
-  const gems = r2(gemTotal), gemPbg = r2(gems * (+sp.pbgGemPct || 0) / 100), gemRr = r2(gems - gemPbg);
   const mags = r2(magCount * (+settings.magPrice || 0)), magPbg = r2(mags * (sp.pbgMagPct ?? 100) / 100), magRr = r2(mags - magPbg);
   const repairTotal = repairEstimate(sub.cards);
-  // Repairs are in the customer total. They are not in the sales-tax base.
-  const pretax = r2(gradingTotal + cleaning + evals + gems + mags), tax = r2(pretax * (+settings.taxRate || 0) / 100);
+  // Repairs are in the customer total. They are not in the sales-tax base. Gem fees are not in this total.
+  const pretax = r2(gradingTotal + cleaning + evals + mags), tax = r2(pretax * (+settings.taxRate || 0) / 100);
   const subtotal = r2(pretax + repairTotal);
-  const pbgShare = r2(gradedCards * sp.pbgPerGrade + evalCount * sp.pbgPerEval + prepCount * sp.pbgPerPrep + gemPbg + magPbg);
-  const rrShare  = r2(gradedCards * sp.rrPerGrade + evalCount * (settings.evalPrice - sp.pbgPerEval) + prepCount * (settings.prepPrice - sp.pbgPerPrep) + gemRr + magRr);
+  const pbgShare = r2(gradedCards * sp.pbgPerGrade + evalCount * sp.pbgPerEval + prepCount * sp.pbgPerPrep + magPbg);
+  const rrShare  = r2(gradedCards * sp.rrPerGrade + evalCount * (settings.evalPrice - sp.pbgPerEval) + prepCount * (settings.prepPrice - sp.pbgPerPrep) + magRr);
   return { gradeEach, fee, markup, grading: gradingTotal, cleaning, evals, repairs, repairTotal, subtotal, tax, total: r2(subtotal + tax), count: sub.cards.length,
-    gemCount, gems, magCount, mags, gradedCards, prepCount, evalCount, graderFees: r2(fee * gradedCards), markupTotal: r2(markup * gradedCards), pbgShare, rrShare };
+    gemCount: 0, gems: 0, magCount, mags, gradedCards, prepCount, evalCount, graderFees: r2(fee * gradedCards), markupTotal: r2(markup * gradedCards), pbgShare, rrShare };
 }
 const hasPartnerWork = s => s.cards.some(c => c.clean || c.eval || c.repair);
 
@@ -596,10 +589,10 @@ function cards(){
       <div class="thumb" style="${c.front ? `background-image:url(${c.front})` : ""}">${c.front ? "" : "No photo"}</div>
       <div>
         <h3>${esc(c.name || "Untitled card")}</h3>
-        <div class="meta">${esc([c.year, c.set, c.number && "#"+c.number, c.variant].filter(Boolean).join(", "))}${c.value ? ` &nbsp;Declared ${money(c.value)}` : ""}</div>
+        <div class="meta">${esc([c.year, c.set, c.number && "#"+c.number, c.variant].filter(Boolean).join(", "))}${c.value ? ` &nbsp;Raw value ${money(c.value)}` : ""}</div>
         <div class="tags"><span class="tag">${esc(c.category)}</span>${standalone && c.slabGrade ? `<span class="tag">${esc(c.slabGrade)}${c.cert ? " · cert " + esc(c.cert) : ""}</span>` : ""}${sub.auction ? `<span class="tag" style="background:#E6EEF8;color:#1F3B63">Auction: ${esc(sub.auction.house === "Best fit" ? "PBG picks" : sub.auction.house)}</span>` : ""}
           ${c.clean ? '<span class="tag rr">Prep</span>' : ""}${c.eval ? '<span class="tag rr">Full evaluation</span>' : ""}${c.repair ? `<span class="tag rr">Repair: ${esc(repairText(c))}</span>` : ""}
-          ${over ? `<span class="tag warn">Over ${esc(sub.tier)} limit</span>` : ""}${isGem(c) ? `<span class="tag" style="background:#FFF4CC;color:#7A5A00">Gem service +${money(gemFee(c))}</span>` : ""}${hasMag(c) ? '<span class="tag">Mag slab case</span>' : ""}</div>
+          ${over ? `<span class="tag warn">Over ${esc(sub.tier)} limit</span>` : ""}${hasMag(c) ? '<span class="tag">Mag slab case</span>' : ""}</div>
       </div>
       <div style="display:flex;gap:8px"><button class="btn btn-line btn-sm" data-edit="${i}">Edit</button><button class="btn btn-ghost btn-sm" data-del="${i}" aria-label="Remove ${esc(c.name)}">Remove</button></div>
     </div>`; }).join("");
@@ -647,7 +640,7 @@ function cardEditor(idx){
       </div>
       <div class="grid g2">
         <label class="f">Parallel, variant or notes<input class="t" id="variant" value="${esc(c.variant)}" placeholder="e.g. Refractor, 1st Edition, /99"></label>
-        <label class="f">Declared value ($) <span class="req">*</span><span id="gemNote" hidden style="display:block;margin-top:4px;color:#7A5A00;font-weight:700"></span><input class="t" id="value" type="number" inputmode="decimal" min="0" step="1" value="${esc(c.value)}"></label>
+        <label class="f">Declared value (RAW CARD VALUE ONLY) <span class="req">*</span><span style="display:block;margin-top:4px;color:var(--steel);font-weight:600;font-size:14px">Enter the raw, ungraded value of the card.</span><input class="t" id="value" type="number" inputmode="decimal" min="0" step="1" value="${esc(c.value)}"></label>
       </div>
       ${standalone ? `<div class="grid g2">
         <label class="f">Grading company and grade <span class="req">*</span><input class="t" id="slabGrade" value="${esc(c.slabGrade || "")}" placeholder="e.g. PSA 10, CGC 9.5"></label>
@@ -687,10 +680,6 @@ function cardEditor(idx){
         `Restored Rarity total: ${money(q.list)}`, `PBG discount (${q.off}% off the total): −${money(q.list - q.pbg)}`];
       el.innerHTML = `<b>Estimated repair price: ${money(q.pbg)}</b><br>${lines.join("<br>")}${q.desc ? "<br><br>" + esc(q.desc) : ""}${foot}`; };
     $("#repairType", m).onchange = repairEst; $("#value", m).addEventListener("input", repairEst); repairEst();
-    const gemNote = () => { const v = +$("#value", m).value || 0, el = $("#gemNote", m), f = (sub.grader && sub.grader !== "None") ? gemFeeFor(v) : 0;
-      el.hidden = !f; if(f) el.textContent = `Gem service +${money(f)}, includes a magnetic case`;
-      const mg = $("#mag", m); if(mg){ mg.disabled = !!f; if(f) mg.checked = false; $("#magSub", m).textContent = f ? "Already included with the gem service on this card." : `A magnetic case sized for your ${sub.grader} slab, handed to you with the slab at pickup. Only with a grading submission.`; } };
-    $("#value", m).addEventListener("input", gemNote); gemNote();
     m.querySelectorAll("input[type=file]").forEach(inp => inp.onchange = async e => {
       const f = e.target.files[0]; if(!f) return; const lbl = e.target.parentElement;
       try{ const r = await compress(f), side = e.target.dataset.side; c[side] = r.full; if(side === "front") c.thumb = r.thumb; lbl.style.backgroundImage = `url(${r.full})`; lbl.classList.add("has"); }
@@ -740,7 +729,7 @@ function review(){
         ${standalone ? `<thead><tr><th>Card</th><th>Slab</th><th class="n">Estimated value</th></tr></thead>
         <tbody>${sub.cards.map(x => `<tr><td><b>${esc(x.name)}</b><br><span style="color:var(--steel);font-size:14px">${esc([x.year, x.set, x.number && "#"+x.number, x.variant].filter(Boolean).join(", "))}</span></td>
           <td>${esc(x.slabGrade || "")}${x.cert ? `<br><span style="color:var(--steel);font-size:14px">Cert ${esc(x.cert)}</span>` : ""}</td><td class="n">${money(+x.value||0)}</td></tr>`).join("")}</tbody>` : `
-        <thead><tr><th>Card</th><th class="n">Declared</th>${noGrade?"":'<th class="n">Grading</th>'}<th class="n">Full eval</th><th class="n">Prep</th><th>Repair</th></tr></thead>
+        <thead><tr><th>Card</th><th class="n">Raw value</th>${noGrade?"":'<th class="n">Grading</th>'}<th class="n">Full eval</th><th class="n">Prep</th><th>Repair</th></tr></thead>
         <tbody>${sub.cards.map(x => `<tr><td><b>${esc(x.name)}</b><br><span style="color:var(--steel);font-size:14px">${esc([x.year, x.set, x.number && "#"+x.number, x.variant].filter(Boolean).join(", "))}</span></td>
           <td class="n">${money(+x.value||0)}</td>${noGrade?"":`<td class="n">${money(t.gradeEach)}</td>`}
           <td class="n">${x.eval ? money(settings.evalPrice) : "None"}</td><td class="n">${x.clean ? money(settings.prepPrice) : "None"}</td>
@@ -750,9 +739,8 @@ function review(){
         ${noGrade ? "" : `<div><span>Grading (${t.count})</span><span>${money(t.grading)}</span></div>`}
         ${t.evals ? `<div><span>Full evaluations (${t.evalCount})</span><span>${money(t.evals)}</span></div>` : ""}
         ${t.cleaning ? `<div><span>Prep (${t.prepCount})</span><span>${money(t.cleaning)}</span></div>` : ""}
-        ${t.gems ? `<div><span>Gem service with magnetic case (${t.gemCount})</span><span>${money(t.gems)}</span></div>` : ""}
         ${t.mags ? `<div><span>Magnetic slab cases, at pickup (${t.magCount})</span><span>${money(t.mags)}</span></div>` : ""}
-        ${t.repairs ? `<div><span>Repairs by Restored Rarity (${t.repairs}), estimate with ${RR.discount()}% off<br><small style="color:var(--steel)">Collected at PBG with this payment. Based on Restored Rarity's prices with PBG's ${RR.discount()}% off. Adjust later if Restored Rarity's final price differs.${sub.cards.some(c => c.repair && !c.repairPrice) ? " Cards over $3,000 are a custom quote and are not in this total yet." : ""}</small></span><span>${t.repairTotal ? money(t.repairTotal) : "Custom quote"}</span></div>` : ""}
+        ${t.repairs ? `<div><span>Repairs by Restored Rarity (${t.repairs}), estimate with ${RR.discount()}% off<br><small style="color:var(--steel)">Collected at PBG with this payment. Based on Restored Rarity's prices with PBG's ${RR.discount()}% off. Adjust later if Restored Rarity's final price differs.${sub.cards.some(c => c.repair && !c.repairPrice) ? ` Cards over ${money(repairCap())} are a custom quote and are not in this total yet.` : ""}</small></span><span>${t.repairTotal ? money(t.repairTotal) : "Custom quote"}</span></div>` : ""}
         ${A ? `<div><span>Auction consignment (${t.count})</span><span>No seller fee</span></div>` : ""}
         ${t.tax ? `<div><span>Tax</span><span>${money(t.tax)}</span></div>` : ""}
         <div class="grand"><span>Total</span><span>${money(t.total)}</span></div>
@@ -852,7 +840,7 @@ function staffcheck(){
   const checks = [
     ["count", `Card count matches: <strong>${t.count} card${t.count===1?"":"s"}</strong> in hand`],
     ["match", "Each card matches its photo, name and set"],
-    standalone ? ["value", "Each slab's grade and cert number match what's entered"] : ["value", noGrade ? "Prep services are correct for each card" : `Declared values fit ${esc(sub.grader)} ${esc(sub.tier)}`],
+    standalone ? ["value", "Each slab's grade and cert number match what's entered"] : ["value", noGrade ? "Prep services are correct for each card" : `Raw declared values fit ${esc(sub.grader)} ${esc(sub.tier)}`],
     ...(A ? [["auction", `Customer understands the cards go to auction at <strong>${esc(houseName(A.house))}</strong> and is paid by ${esc(A.payout.toLowerCase())}`]] : []),
     ...(paidNow ? [["paid", `Payment collected: <strong>${money(t.total)}</strong> by ${esc(sub.payment.method.toLowerCase())}`]] : [])
   ];
@@ -866,8 +854,8 @@ function staffcheck(){
         <p style="color:var(--steel);font-size:15px;margin-top:4px">${esc(c.phone)}${c.email ? " &nbsp; " + esc(c.email) : ""}<br>${standalone ? "Auction only" : noGrade ? "No grading, prep only" : `${esc(sub.grader)} ${esc(sub.tier)}`}${A ? `, ${standalone ? "" : "then "}auction at ${esc(houseName(A.house))}` : ""} &nbsp; Total ${money(t.total)}${paidNow || !t.total ? "" : ", due at pickup"}</p>
         <div style="margin-top:10px">${sub.cards.map((x, i) => `<div class="cardrow" style="grid-template-columns:64px 1fr">
           <div class="thumb" style="width:64px;height:88px;${x.front ? `background-image:url(${x.thumb || x.front})` : ""}">${x.front ? "" : "No photo"}</div>
-          <div><b>${i+1}. ${esc(x.name)}</b><div class="meta">${esc([x.year, x.set, x.number && "#"+x.number, x.variant, "Declared " + money(+x.value||0)].filter(Boolean).join(", "))}</div>
-          <div class="tags">${isGem(x) ? '<span class="tag" style="background:#FFF4CC;color:#7A5A00">Gem service</span>' : ""}${hasMag(x) ? '<span class="tag">Mag slab case</span>' : ""}${x.clean ? '<span class="tag rr">Prep</span>' : ""}${x.eval ? '<span class="tag rr">Full evaluation</span>' : ""}${x.repair ? `<span class="tag rr">Repair: ${esc(repairText(x))}</span>` : ""}</div></div></div>`).join("")}</div>
+          <div><b>${i+1}. ${esc(x.name)}</b><div class="meta">${esc([x.year, x.set, x.number && "#"+x.number, x.variant, "Raw value " + money(+x.value||0)].filter(Boolean).join(", "))}</div>
+          <div class="tags">${hasMag(x) ? '<span class="tag">Mag slab case</span>' : ""}${x.clean ? '<span class="tag rr">Prep</span>' : ""}${x.eval ? '<span class="tag rr">Full evaluation</span>' : ""}${x.repair ? `<span class="tag rr">Repair: ${esc(repairText(x))}</span>` : ""}</div></div></div>`).join("")}</div>
       </div>
       <div class="panel">
         <h3>Before you accept</h3>
@@ -892,7 +880,7 @@ function staffcheck(){
     if(!name){ code = ""; dots(); const e = $("#cerr2"); e.hidden = false; e.textContent = "That code doesn't match an employee. Try again."; return; }
     b.textContent = "Saving…";
     sub.staff = name; sub.receivedBy = name; sub.staffCheckedAt = new Date().toISOString();
-    sub.cards.forEach(c => { c.gemFee = gemFee(c); c.gem = c.gemFee > 0; c.mag = hasMag(c); });
+    sub.cards.forEach(c => { c.gemFee = 0; c.gem = false; c.mag = hasMag(c); });
     sub.ticket = newTicket(); sub.publicToken = PBG.newToken(); sub.createdAt = new Date().toISOString(); sub.totals = calc();
     await DB.put(sub);
     go("done");
@@ -959,10 +947,11 @@ async function printReceipt(s){
     <div><b>${esc(c.first)} ${esc(c.last)}</b> &nbsp; ${esc(c.phone)} ${esc(c.email)}</div>
     <div>Grading: ${s.auction && s.auction.mode === "standalone" ? "None (auction only)" : s.grader==="None" ? "None (prep only)" : esc(s.grader+" "+s.tier)}</div>
     ${s.auction ? `<div>Auction: ${esc(houseName(s.auction.house))}${s.auction.mode === "after_grading" ? ", straight after grading" : ""}. You receive 100% of the hammer price; payout by ${esc(s.auction.payout)}${s.auction.payoutDetails ? " (" + esc(s.auction.payoutDetails) + ")" : ""}.</div>` : ""}
-    <table><tr><th>Card</th><th>Declared</th><th>Services</th></tr>
-    ${s.cards.map(x => `<tr><td>${esc([x.year,x.set,x.name,x.number&&"#"+x.number,x.variant].filter(Boolean).join(" "))}</td><td>${money(+x.value||0)}</td><td>${[x.gem&&"Gem service + magnetic case",x.mag&&"Magnetic slab case at pickup",x.eval&&"Full evaluation",x.clean&&"Prep",x.repair&&("Restored Rarity repair: " + repairText(x))].filter(Boolean).join(", ")||"None"}</td></tr>`).join("")}</table>
+    <table><tr><th>Card</th><th>Raw value</th><th>Services</th></tr>
+    ${s.cards.map(x => `<tr><td>${esc([x.year,x.set,x.name,x.number&&"#"+x.number,x.variant].filter(Boolean).join(" "))}</td><td>${money(+x.value||0)}</td><td>${[x.mag&&"Magnetic slab case at pickup",x.eval&&"Full evaluation",x.clean&&"Prep",x.repair&&("Restored Rarity repair: " + repairText(x))].filter(Boolean).join(", ")||"None"}</td></tr>`).join("")}</table>
+    <p style="font-size:10pt">Declared values are the raw, ungraded card value only.</p>
     <p style="margin-top:10pt">Total: <b>${money(t.total)}</b> (${s.payment.when==="pickup" ? "due at pickup" : "paid, " + esc(s.payment.method)})</p>
-    ${s.cards.some(x => x.repair) ? `<p style="font-size:10pt">Repair estimates are collected at PBG with this payment${repairEstimate(s.cards) ? ` (${money(repairEstimate(s.cards))} with PBG's ${RR.discount()}% off Restored Rarity's price)` : ""}. Adjust later if Restored Rarity's final price differs.${s.cards.some(x => x.repair && !x.repairPrice) ? " Cards over $3,000 are a custom quote and are not in this total yet." : ""}</p>` : ""}
+    ${s.cards.some(x => x.repair) ? `<p style="font-size:10pt">Repair estimates are collected at PBG with this payment${repairEstimate(s.cards) ? ` (${money(repairEstimate(s.cards))} with PBG's ${RR.discount()}% off Restored Rarity's price)` : ""}. Adjust later if Restored Rarity's final price differs.${s.cards.some(x => x.repair && !x.repairPrice) ? ` Cards over ${money(repairCap())} are a custom quote and are not in this total yet.` : ""}</p>` : ""}
     <p>Prep services by Restored Rarity TCG. Bring this ticket number and a photo ID to pick up.</p>
     <div style="display:flex;gap:14pt;align-items:center;margin-top:10pt"><div id="printQR" style="width:110pt;height:110pt"></div>
       <p style="font-size:10pt">${s.publicToken ? "Track your order:<br>" + esc(PBG.statusUrl(s.publicToken)) : ""}${s.termsVersion ? "<br><br>Terms you signed (version " + esc(s.termsVersion) + "):<br>pbgcardshtx.com/terms.html#" + esc(s.termsVersion) : ""}</p></div>`;
@@ -1133,13 +1122,13 @@ function staffSettings(){
           <label class="f">PBG per full evaluation $<input class="t" id="spPE" type="number" inputmode="decimal" value="${esc(s.split.pbgPerEval)}"></label>
           <label class="f">PBG per prep $<input class="t" id="spPP" type="number" inputmode="decimal" value="${esc(s.split.pbgPerPrep)}"></label>
         </div>
-        <h3 style="margin-top:8px">Gem service (graded cards, includes a magnetic case)</h3>
-        <div class="grid g4">${s.gemTiers.map((t, i) => `<label class="f">Over $<input class="t" data-gem-over="${i}" type="number" inputmode="decimal" value="${esc(t.over)}"></label><label class="f">Fee $<input class="t" data-gem-fee="${i}" type="number" inputmode="decimal" value="${esc(t.fee)}"></label>`).join("")}</div>
+        <h3 style="margin-top:8px">Gem fee (after grading, not at drop-off)</h3>
+        <p style="color:var(--steel);font-size:15px">Staff enter the graded value when a card comes back. The fee is $20 for every full $2,000 of that value, rounded down, capped at $50,000 (maximum $500). A $17,000 graded value is $160. It is added to the order balance then. It is not charged on this iPad, and it does not include a magnetic case.</p>
         <h3 style="margin-top:8px">Matching magnetic slab case (graded cards only)</h3>
         <div class="grid g4"><label class="f">Price per case $<input class="t" id="magPrice" type="number" inputmode="decimal" value="${esc(s.magPrice)}"></label>
           <label class="f">PBG share of mag cases %<input class="t" id="spMagPct" type="number" inputmode="decimal" value="${esc(s.split.pbgMagPct ?? 100)}"></label></div>
         <div class="grid g4"><label class="f">PBG share of gem fees %<input class="t" id="spGemPct" type="number" inputmode="decimal" value="${esc(s.split.pbgGemPct)}"></label></div>
-        <p style="font-size:15px">Restored Rarity gets <b>${money(s.evalPrice - s.split.pbgPerEval)}</b> per full evaluation, <b>${money(s.prepPrice - s.split.pbgPerPrep)}</b> per prep and <b>${100 - s.split.pbgGemPct}%</b> of gem fees (${s.gemTiers.map(t => money(t.fee * (100 - s.split.pbgGemPct) / 100)).join(", ")}).</p>
+        <p style="font-size:15px">Restored Rarity gets <b>${money(s.evalPrice - s.split.pbgPerEval)}</b> per full evaluation, <b>${money(s.prepPrice - s.split.pbgPerPrep)}</b> per prep and <b>${100 - (s.split.pbgGemPct || 0)}%</b> of gem fees.</p>
       </div>
       <div class="panel" style="margin-top:16px">
         <h3>Grading companies and service levels</h3>
@@ -1177,8 +1166,6 @@ function staffSettings(){
   const read = () => {
     ["markup","evalPrice","prepPrice","taxRate","magPrice"].forEach(k => s[k] = +$("#"+k).value || 0);
     s.split = { pbgPerGrade: +$("#spPG").value || 0, rrPerGrade: +$("#spRG").value || 0, pbgPerEval: +$("#spPE").value || 0, pbgPerPrep: +$("#spPP").value || 0, pbgGemPct: +$("#spGemPct").value || 0, pbgMagPct: $("#spMagPct").value === "" ? 100 : +$("#spMagPct").value };
-    document.querySelectorAll("[data-gem-over]").forEach(i => s.gemTiers[+i.dataset.gemOver].over = +i.value || 0);
-    document.querySelectorAll("[data-gem-fee]").forEach(i => s.gemTiers[+i.dataset.gemFee].fee = +i.value || 0);
     ["pin"].forEach(k => s[k] = $("#"+k).value.trim());
     document.querySelectorAll("[data-gname]").forEach(i => s.graders[+i.dataset.gname].name = i.value.trim());
     document.querySelectorAll(".tierline").forEach(r => { const t = s.graders[+r.dataset.g].tiers[+r.dataset.t];
@@ -1242,7 +1229,7 @@ function staffSettings(){
 }
 
 /* ---------------- pricing from the order system ---------------- */
-const PRICE_KEYS = ["markup","evalPrice","prepPrice","gemTiers","magPrice","split","pricesChecked"];
+const PRICE_KEYS = ["markup","evalPrice","prepPrice","magPrice","split","pricesChecked"];
 const pricingRules = s => Object.fromEntries(PRICE_KEYS.map(k => [k, s[k]]));
 async function loadPricing(){
   try{

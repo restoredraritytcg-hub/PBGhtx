@@ -58,8 +58,7 @@
         { image: "assets/topps-heritage.jpg", alt: "Topps Heritage Football in stock", link: IG }
       ]
     },
-    pricing: { markup: 20, evalPrice: 17, prepPrice: 7, magPrice: 15,
-      gemTiers: [{ over: 4000, fee: 40 }, { over: 6000, fee: 60 }, { over: 8000, fee: 80 }, { over: 10000, fee: 100 }] }
+    pricing: { markup: 20, evalPrice: 17, prepPrice: 7, magPrice: 15 }
   };
 
   /* ---------- helpers ---------- */
@@ -177,12 +176,12 @@
     });
 
     if(c.pricing) run("pricing", () => {
-      const P = Object.assign({}, DEFAULTS.pricing, c.pricing), tiers = [...(P.gemTiers || [])].sort((a, b) => a.over - b.over);
+      const P = Object.assign({}, DEFAULTS.pricing, c.pricing);
+      const G = window.PBGGem || { GEM_RATE: 20, GEM_BLOCK: 2000, GEM_CAP: 50000, GEM_MAX_FEE: 500 };
       if($("#evalDeal")) $("#evalDeal").textContent = money(P.evalPrice) + " per card";
       if($("#prepDeal")) $("#prepDeal").textContent = money(P.prepPrice) + " per card";
       const g = $("#gradingPrices"); if(!g) return;
-      g.textContent = `We submit to PSA, CGC, Beckett (BGS) and TAG. Grading prices are the company's current fee plus a ${money(P.markup)} PBG handling fee per card.` +
-        (tiers.length ? ` Cards worth over ${money(tiers[0].over)} get our gem service, with a magnetic case to display the slab: ${tiers.map(t => `${money(t.fee)} over ${money(t.over)}`).join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "") +
+      g.textContent = `We submit to PSA, CGC, Beckett (BGS) and TAG. Grading prices are the company's current fee plus a ${money(P.markup)} PBG handling fee per card. After grading, a gem fee of ${money(G.GEM_RATE)} for every full ${money(G.GEM_BLOCK)} of the card's graded value is added to the balance, up to ${money(G.GEM_CAP)} (maximum ${money(G.GEM_MAX_FEE)}). It is not charged at drop-off.` +
         (P.magPrice ? ` Want your slab ready to display? Add a matching magnetic slab case for ${money(P.magPrice)} a card with any grading submission, and we'll hand it to you with your slab at pickup.` : "") +
         " Ask at the counter for service levels and turnaround.";
     });
@@ -194,7 +193,7 @@
     try{
       const saved = JSON.parse(localStorage.getItem("pbg.site.v1")) || {};
       const out = Object.fromEntries(Object.entries(saved).map(([k, v]) => [k, v.value]));
-      const demo = JSON.parse(localStorage.getItem("pbg.demo.v15") || "null");
+      const demo = JSON.parse(localStorage.getItem("pbg.demo.v18") || "null");
       if(demo && demo.pricing && demo.pricing.rules) out.pricing = demo.pricing.rules;
       return out;
     }catch(e){ return {}; }

@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="pbg-config.js?v=20261116a"></script>
-<script src="pbg-api.js?v=20261125a"></script>
+<script src="pbg-api.js?v=20261130a"></script>
 <style>
 :root{--red:#E31B23;--panel:#151515;--line:#2E2E2E;--smoke:#B4B4B4;--green:#2BD46A}
 *{box-sizing:border-box}
@@ -141,9 +141,10 @@ async function load(){
     <section><h2>Your cards</h2><div class="cards">${o.cards.map(c => { const img = PBG.photoUrl(c.front_path); return `<div class="card">
       ${img ? `<img src="${esc(img)}" alt="${esc(c.name)}" loading="lazy">` : `<div class="noimg">No photo</div>`}
       <div><h3>${esc(c.name)}</h3><p class="meta">${esc([c.year, c.set_name, c.card_number && "#" + c.card_number, c.variant].filter(Boolean).join(", "))}</p>
-        <div class="chips">${c.gem ? '<span class="chip" style="background:#5A4600">Gem service</span>' : ""}${c.eval ? '<span class="chip">Full evaluation</span>' : ""}${c.clean ? '<span class="chip">Prep</span>' : ""}${c.repair ? '<span class="chip">Repair with Restored Rarity</span>' : ""}</div>
+        <div class="chips">${(c.gem || c.gem_fee) ? `<span class="chip" style="background:#5A4600">Gem fee${c.gem_fee ? " $" + (+c.gem_fee).toFixed(2) : ""}</span>` : ""}${c.eval ? '<span class="chip">Full evaluation</span>' : ""}${c.clean ? '<span class="chip">Prep</span>' : ""}${c.repair ? '<span class="chip">Repair with Restored Rarity</span>' : ""}</div>
         ${c.eval_result ? `<p class="eval"><b>Evaluation:</b> ${esc(c.eval_result)}</p>` : ""}
-        ${c.repair ? `<p class="eval">${(() => { const d = PBG.cardRepairDue(c); const tail = " Collected at PBG at payment. Adjust later if Restored Rarity's final price differs."; if(d.source === "legacy") return `<b>Quoted earlier: $${d.amount.toFixed(2)}</b>.${tail}`; if(d.source === "estimate") return `<b>Repair estimate: $${d.amount.toFixed(2)}</b>. An estimate based on Restored Rarity's prices with PBG's 10% off.${tail}`; if(d.source === "custom") return `<b>Repair quote: $${d.amount.toFixed(2)}</b> (card over $3,000).${tail}`; return "Repair with Restored Rarity. PBG collects the estimate at payment (Restored Rarity's price with 10% off). A card over $3,000 is a custom quote."; })()}</p>` : ""}
+        ${(c.gem || c.gem_fee) ? `<p class="eval"><b>Gem fee: $${(+c.gem_fee || 0).toFixed(2)}</b>. Added after grading from the graded value. Not charged at drop-off.</p>` : ""}
+        ${c.repair ? `<p class="eval">${(() => { const d = PBG.cardRepairDue(c); const over = "$" + Number(PBG.REPAIR_CUSTOM_OVER).toLocaleString("en-US"); const tail = " Collected at PBG at payment. Adjust later if Restored Rarity's final price differs."; if(d.source === "legacy") return `<b>Quoted earlier: $${d.amount.toFixed(2)}</b>.${tail}`; if(d.source === "estimate") return `<b>Repair estimate: $${d.amount.toFixed(2)}</b>. An estimate based on Restored Rarity's prices with PBG's 10% off.${tail}`; if(d.source === "custom") return `<b>Repair quote: $${d.amount.toFixed(2)}</b> (card over ${over}).${tail}`; return `Repair with Restored Rarity. PBG collects the estimate at payment (Restored Rarity's price with 10% off). A card over ${over} is a custom quote.`; })()}</p>` : ""}
         ${c.card_status ? `<p class="eval">${esc(c.card_status)}</p>` : ""}
         ${c.grade ? `<span class="grade">${esc(c.grade)}</span>${c.cert_number ? `<p class="meta" style="margin-top:6px">Cert #${esc(c.cert_number)}</p>` : ""}` : ""}
         ${c.hammer_price ? `<p class="eval"><b>Sold for $${(+c.hammer_price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> (hammer price, yours in full)${c.auction_lot_url && /^https:\/\//.test(c.auction_lot_url) ? ` · <a href="${esc(c.auction_lot_url)}" style="color:#fff">See the lot</a>` : ""}</p>` : ""}
