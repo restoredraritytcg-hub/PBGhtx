@@ -29,17 +29,19 @@ button,input,select,textarea{font:inherit;color:inherit}
 [hidden]{display:none!important}
 a{color:inherit}
 
-.bar{background:#000;color:#fff;display:flex;align-items:center;gap:12px;padding:0 16px;height:64px;position:sticky;top:0;z-index:20;width:100%;max-width:100%;min-width:0;overflow-x:clip}
-.bar img{height:44px;width:auto;flex:none}
-.bar .t{font-size:15px;opacity:.75;flex:none;white-space:nowrap}
-.bar-nav{position:relative;min-width:0;flex:1 1 auto;display:flex;justify-content:flex-end}
-.bar .r{display:flex;align-items:center;gap:8px;font-size:14px;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;touch-action:pan-x;scrollbar-width:none;scroll-snap-type:x proximity;padding:0 2px 0 4px}
+.bar{background:#000;color:#fff;display:flex;align-items:center;gap:12px;padding:0 16px;height:64px;position:sticky;top:0;z-index:20;width:100%;max-width:100%;min-width:0;overflow:hidden}
+.bar img{height:44px;width:auto;flex:0 0 auto}
+.bar .t{font-size:15px;opacity:.75;flex:0 0 auto;white-space:nowrap}
+/* width:0 + flex-basis 0 lets the nav shrink in Safari instead of painting past the screen */
+.bar-nav{position:relative;flex:1 1 0px;width:0;min-width:0;overflow:hidden;display:flex}
+.bar .r{display:flex;align-items:center;gap:8px;font-size:14px;flex:1 1 auto;width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;touch-action:pan-x;scrollbar-width:none;padding:0 4px}
+.bar .r::before{content:"";flex:1 0 0px;width:0;min-width:0}
 .bar .r::-webkit-scrollbar{display:none;height:0}
-.bar .r > *{flex:none;scroll-snap-align:start}
+.bar .r > *{flex:0 0 auto}
 .bar .who{opacity:.85;white-space:nowrap}
-.bar-nav::before,.bar-nav::after{content:"";position:absolute;top:0;bottom:0;width:28px;pointer-events:none;z-index:2;opacity:0}
-.bar-nav::before{left:0;background:linear-gradient(90deg,#000 15%,transparent)}
-.bar-nav::after{right:0;background:linear-gradient(270deg,#000 15%,transparent)}
+.bar-nav::before,.bar-nav::after{content:"";position:absolute;top:0;bottom:0;width:32px;pointer-events:none;z-index:2;opacity:0}
+.bar-nav::before{left:0;background:linear-gradient(90deg,#000 20%,transparent)}
+.bar-nav::after{right:0;background:linear-gradient(270deg,#000 20%,transparent)}
 .bar-nav.more::after,.bar-nav.back::before{opacity:1}
 @media (max-width:640px){.bar{padding:0 10px;gap:8px}.bar .btn-sm{min-height:44px}}
 .demo{background:#FCEFD6;color:#5A3A00;font-size:14px;padding:8px 20px;text-align:center}
@@ -92,7 +94,46 @@ label.f .t{margin-top:4px}
 .row .tk{font-weight:800}
 .row small{display:block;color:var(--steel);font-size:13px}
 .row input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink)}
-@media (max-width:900px){.row{grid-template-columns:30px 1fr 1fr}.row .hide-sm{display:none}}
+@media (max-width:900px){.row{grid-template-columns:30px minmax(0,1.05fr) minmax(0,1.15fr) minmax(0,1.4fr)}.row .hide-sm{display:none}.row .stage{overflow-wrap:normal;word-break:normal}}
+/* Phone: every staff table becomes stacked cards. Above 640px the column grids stay as they are. */
+@media (max-width:640px){
+  .table{display:flex;flex-direction:column;gap:10px;background:transparent;border:0;border-radius:0;overflow:visible;-webkit-mask-image:none!important;mask-image:none!important}
+  .table > .row.h{display:none!important}
+  .table > .empty{background:#fff;border:1px solid var(--line);border-radius:14px}
+  .table > .row{display:flex!important;flex-direction:column;align-items:stretch;gap:8px;min-width:0;max-width:100%;background:#fff;border:1px solid var(--line)!important;border-radius:14px;padding:12px 14px}
+  .table > .row > span{display:block;min-width:0!important;max-width:100%;overflow-wrap:break-word;word-break:normal}
+  .table > .row > span:empty{display:none!important}
+  .table > .row > span[data-label]:not([data-label=""])::before{content:attr(data-label);display:block;margin-bottom:2px;font-size:12px;font-weight:700;color:var(--steel)}
+  .table > .row > span:has(.stage){overflow-x:auto;overflow-y:hidden}
+  .table > .row > span:has(.stage)::before{content:none!important;display:none!important}
+  .table > .row .stage{white-space:nowrap;overflow-wrap:normal;word-break:normal;width:max-content;max-width:none;flex:0 0 auto}
+  .table > .row .prog{max-width:100%}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]){display:grid!important;grid-template-columns:auto minmax(0,1fr)!important;column-gap:10px;row-gap:6px;align-items:start}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]) > span:nth-child(1){grid-column:1;grid-row:1 / span 2;align-self:center}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]) > span:nth-child(2){grid-column:2;grid-row:1}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]) > span:nth-child(3){grid-column:2;grid-row:2}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]) > span:nth-child(5){grid-column:1 / -1;grid-row:3}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]) > span:nth-child(4){grid-column:1 / -1;grid-row:4}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]) > span:nth-child(6){grid-column:1 / -1;grid-row:5}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]) > span.hide-sm{display:block!important}
+  .table > .row:not(.h):has(> span > input[type="checkbox"]) > span:nth-child(-n+3)::before{content:none!important;display:none!important}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])){display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;column-gap:10px;row-gap:8px;align-items:start}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(1){grid-column:1;grid-row:1}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(2){grid-column:2;grid-row:1}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(1)::before,
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(2)::before{content:none!important;display:none!important}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(8){grid-column:1 / -1;grid-row:2}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(3){grid-column:1 / -1;grid-row:3}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(4){grid-column:1 / -1;grid-row:4}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(5){grid-column:1 / -1;grid-row:5}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(6){grid-column:1 / -1;grid-row:6}
+  .table > .row:not(.h):has(.stage):not(:has(> span > input[type="checkbox"])) > span:nth-child(7){grid-column:1 / -1;grid-row:7}
+  .table > .row > span:has(> input[type="checkbox"]){display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}
+  .table > .row > span:has(> input[type="checkbox"]) input{width:22px;height:22px}
+  .table > .row > .row-actions{justify-content:flex-start!important}
+  .groups,.graders{min-width:0}
+  .chip{max-width:100%}
+}
 .stage{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;padding:5px 10px;border-radius:999px;background:#EDEDED}
 .stage.shop{background:#E7F0FF;color:#1D3F8A}
 .stage.partner{background:#EFE9FB;color:var(--violet)}
@@ -107,6 +148,11 @@ label.f .t{margin-top:4px}
 
 .bulk{position:sticky;bottom:0;background:var(--ink);color:#fff;border-radius:14px;padding:12px 16px;margin-top:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .bulk select{max-width:320px;color:var(--ink)}
+@media (max-width:640px){
+  .bulk{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:30;margin:0;min-width:0;max-width:none}
+  body:has(#bulk .bulk){padding-bottom:160px}
+  .bulk select.t{min-width:0;max-width:100%;flex:1 1 100%}
+}
 
 /* detail */
 .back{margin-bottom:12px}
@@ -253,7 +299,22 @@ function bar(){
   const o = $("#out"); if(o) o.onclick = async () => { await PBG.signOut(); me = null; repairCode = ""; repairEdit = null; selected.clear(); view = { group: "open", grader: "all", q: "" }; bar(); location.hash = ""; signInView(); };
   requestAnimationFrame(fitBar);
 }
+function labelRows(){
+  document.querySelectorAll(".table").forEach(table => {
+    const head = table.querySelector(":scope > .row.h");
+    if(!head) return;
+    const labels = [...head.children].map(el => el.textContent.trim());
+    table.querySelectorAll(":scope > .row:not(.h)").forEach(row => {
+      [...row.children].forEach((cell, i) => {
+        const label = labels[i] || "";
+        if(label) cell.dataset.label = label;
+        else delete cell.dataset.label;
+      });
+    });
+  });
+}
 function fitBar(){
+  labelRows();
   const sc = $("#barRight"), wrap = $("#barNav");
   if(sc && wrap){
     const extra = sc.scrollWidth - sc.clientWidth;
@@ -346,9 +407,9 @@ async function teamPage(){
     <div class="panel"><h2>People</h2>
       <div class="table" style="margin-top:12px">${team.map(t => `<div class="row" style="grid-template-columns:minmax(140px,1.2fr) minmax(150px,1.1fr) minmax(130px,.9fr) minmax(180px,1.6fr);cursor:default" data-u="${esc(t.user_id)}">
         <span><b>${esc(t.name)}</b>${t.user_id === me.user_id ? ' <span class="tag">You</span>' : ""}${t.active ? "" : ' <span class="tag" style="background:#EEE;color:#555">Turned off</span>'}<small>${t.pin_set_at ? "PIN set " + fmtDate(t.pin_set_at) : "No PIN yet"}</small></span>
-        <span>${roleSel("data-role", t.role)}</span>
-        <span><label class="toggle" style="margin:0"><input type="checkbox" data-active ${t.active ? "checked" : ""} ${t.user_id === me.user_id ? "disabled" : ""}> Can sign in</label></span>
-        <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn btn-line btn-sm" data-pin>New PIN</button>${t.user_id === me.user_id ? "" : '<button class="btn btn-ghost btn-sm" data-rm>Remove</button>'}</span></div>`).join("")}</div>
+        <span data-label="Role">${roleSel("data-role", t.role)}</span>
+        <span data-label="Sign-in"><label class="toggle" style="margin:0"><input type="checkbox" data-active ${t.active ? "checked" : ""} ${t.user_id === me.user_id ? "disabled" : ""}> Can sign in</label></span>
+        <span class="row-actions" style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn btn-line btn-sm" data-pin>New PIN</button>${t.user_id === me.user_id ? "" : '<button class="btn btn-ghost btn-sm" data-rm>Remove</button>'}</span></div>`).join("")}</div>
       <ul style="color:var(--steel);font-size:14px;margin:14px 0 0;padding-left:18px">${Object.values(ROLE_INFO).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
     <div class="panel"><h2>Add a person</h2>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end;margin-top:12px">
@@ -426,7 +487,12 @@ function drawList(){
   $("#q").oninput = e => { view.q = e.target.value; const pos = e.target.selectionStart; drawList(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); };
   document.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { view.group = b.dataset.g; drawList(); });
   document.querySelectorAll("[data-gr]").forEach(b => b.onclick = () => { view.grader = b.dataset.gr; drawList(); });
-  document.querySelectorAll(".row[data-id]").forEach(r => r.onclick = e => { if(e.target.closest("input")) return; location.hash = "order-" + r.dataset.id; });
+  document.querySelectorAll(".row[data-id]").forEach(r => r.onclick = e => {
+    if(e.target.closest("input, button, a, select, textarea, label")) return;
+    const cell = e.target.closest("span");
+    if(cell && cell.parentElement === r && cell.querySelector(":scope > input[type=checkbox]")) return;
+    location.hash = "order-" + r.dataset.id;
+  });
   document.querySelectorAll("[data-sel]").forEach(c => c.onchange = () => { c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel); drawBulk(); });
   drawBulk();
 }
@@ -795,7 +861,7 @@ function drawAuctions(){
   document.querySelectorAll("[data-ag]").forEach(b => b.onclick = () => { aview.group = b.dataset.ag; drawAuctions(); });
   document.querySelectorAll("[data-ah]").forEach(b => b.onclick = () => { aview.house = b.dataset.ah; drawAuctions(); });
   document.querySelectorAll("[data-am]").forEach(b => b.onclick = () => { aview.mode = b.dataset.am; drawAuctions(); });
-  document.querySelectorAll("[data-oid]").forEach(r => r.onclick = e => { if(e.target.closest("[data-paid]")) return; location.hash = "#order-" + r.dataset.oid; });
+  document.querySelectorAll("[data-oid]").forEach(r => r.onclick = e => { if(e.target.closest("button, a, input, select, textarea")) return; location.hash = "#order-" + r.dataset.oid; });
   document.querySelectorAll("[data-paid]").forEach(b => b.onclick = async () => {
     const o = aorders.find(x => x.id === b.dataset.paid);
     if(!hammer(o)){ toast("Enter the hammer prices on the order first."); return; }
