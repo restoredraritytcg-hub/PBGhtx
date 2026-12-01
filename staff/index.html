@@ -397,7 +397,7 @@ function setupView(){
 const weakPin = p => /^(\d)\1+$/.test(p) || "0123456789012".includes(p) || "9876543210987".includes(p);
 
 /* ---------- team (owners): who can sign in, their role and PIN ---------- */
-const ROLE_INFO = { owner: "Owner: everything, including pricing, team and website", staff: "Staff: orders and pickups", partner: "Restored Rarity: all grading submissions and paid prep orders, and only the Restored Rarity stages, no customer contact details", web: "Website: edits the website only" };
+const ROLE_INFO = { owner: "Owner: everything, including pricing, team and website", staff: "Staff: orders and pickups", partner: "Restored Rarity: every submission, and only the Restored Rarity stages, no customer contact details", web: "Website: edits the website only" };
 async function teamPage(){
   $("#app").innerHTML = `<div class="wrap"><div class="empty">Loading team…</div></div>`;
   let team; try{ team = await PBG.team(); }catch(e){ $("#app").innerHTML = `<div class="wrap"><div class="panel">Couldn't load the team: ${esc(e.message)}</div></div>`; return; }
