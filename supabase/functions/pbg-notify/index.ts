@@ -28,10 +28,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Stage = { grader: string; position: number; code: string; label: string; customer_text: string; notify_customer: boolean };
 
-// Keep in step with PBG.stageList in pbg-api.js. Every submission includes *partner.
+// Keep in step with PBG.stageList in pbg-api.js.
+// *partner: every grading submission, and a no-grader order only when has_prep.
 function stageList(order: any, rows: Stage[]) {
   const by = (g: string) => rows.filter((r) => r.grader === g).sort((a, b) => a.position - b.position);
-  let list = by("*pre").concat(by("*partner"));
+  let list = by("*pre");
+  if (order.has_prep || (order.grader && order.grader !== "None")) list = list.concat(by("*partner"));
   if (order.grader && order.grader !== "None") {
     list = list.concat(by("*ship"));
     const own = by(order.grader);

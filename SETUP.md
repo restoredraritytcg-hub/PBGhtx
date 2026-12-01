@@ -36,7 +36,7 @@ supabase functions deploy staff-auth --no-verify-jwt
 
 PINs are stored bcrypt-hashed in `staff_pins`, a table no browser can read. Each PIN must be unique. Turning someone off (Team > untick "Can sign in") or removing them stops their PIN immediately. The portal signs out after 30 minutes without use (`staffIdleMinutes` in `pbg-config.js`). Accounts made the old way, with an email and password in Supabase, can still use **Sign in with email instead**.
 
-Roles: `owner` can do everything, including editing stage lists. `staff` handles all orders. `partner` (Restored Rarity) sees every submission, can set only "With Restored Rarity" and "Prep complete", and can enter evaluation results and repair quotes on cards that paid for prep, an evaluation, or a repair. The order page hides customer phone, email, and the customer total. `web` only sees the **Website** section of the staff portal: no orders, customers or payouts. Owners see both.
+Roles: `owner` can do everything, including editing stage lists. `staff` handles all orders. `partner` (Restored Rarity) sees all grading submissions and paid prep orders, can set only "With Restored Rarity" and "Prep complete", and can enter evaluation results and repair quotes on cards that paid for prep, an evaluation, or a repair. A standalone auction with no grader and no paid prep stays with the shop. The order page hides customer phone, email, and the customer total. `web` only sees the **Website** section of the staff portal: no orders, customers or payouts. Owners see both.
 
 ## 2. Fill in the config
 
@@ -191,7 +191,7 @@ Stages live in the `grader_stages` table. Each company has its own list:
 - **TAG**: Arrived, Received, Grading, Encapsulation & imaging, Quality check, Shipped
 - **SGC** stages are also included in case PBG adds SGC later
 
-Every order also gets PBG's own steps: Checked in, With Restored Rarity, Prep complete, On the way to the grader (when a grading company is selected), Ready for pickup, and Picked up. Restored Rarity is on every submission, including orders that did not pay for prep or an evaluation. On a project that already ran `schema.sql`, run `supabase/update-2026-11-30-partner-path.sql` once so the partner login can open those orders and set `at_partner` and `prep_done`. That file does not change the stage wording. To add a company, such as SGC on the iPad, add it under Staff > Settings; its stages are already in the table. Any company without its own rows uses a short generic list. Labels and the customer-facing description can be edited at any time.
+Every order also gets PBG's own steps: Checked in, then With Restored Rarity and Prep complete when the order is a grading submission or paid for prep, then On the way to the grader (when a grading company is selected), Ready for pickup, and Picked up. A standalone auction with no grader and no paid prep skips Restored Rarity. On a project that already ran `schema.sql`, run `supabase/update-2026-11-30-partner-path.sql` once so the partner login matches that rule. That file does not change the stage wording. To add a company, such as SGC on the iPad, add it under Staff > Settings; its stages are already in the table. Any company without its own rows uses a short generic list. Labels and the customer-facing description can be edited at any time.
 
 ## 12. Submission terms (one copy, saved on every order)
 - The terms live in **terms.js** at the top of the repo. The iPad, the public page **pbgcardshtx.com/terms.html** and every receipt read from that one file, so they always match.

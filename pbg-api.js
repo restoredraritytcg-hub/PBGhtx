@@ -144,12 +144,16 @@
     return r2(base + Math.max(0, r2(due - (+order.repair_included || 0))));
   }
 
-  // Every submission stops at Restored Rarity between check-in and the grader.
-  // has_prep is paid prep or a full evaluation. It does not decide this path.
+  // Restored Rarity sits between check-in and the grader for every grading submission,
+  // and for a no-grader order only when it paid for prep or a full evaluation.
+  function routesThroughPartner(order){
+    return !!(order && (order.has_prep || (order.grader && order.grader !== "None")));
+  }
   function stageList(order, rows){
     rows = rows || DEFAULT_STAGES;
     const by = g => rows.filter(r => r.grader === g).sort((a,b) => a.position - b.position);
-    let list = by("*pre").concat(by("*partner"));
+    let list = by("*pre");
+    if(routesThroughPartner(order)) list = list.concat(by("*partner"));
     if(order.grader && order.grader !== "None"){
       list = list.concat(by("*ship"));
       const own = by(order.grader);
@@ -542,13 +546,16 @@
         stage_events: [{ id: uuid(), stage: "checked_in", note: "Cards accepted at PBG by " + s.staff, created_at: s.createdAt, visible_to_customer: true, created_by_name: (st.staff && st.staff.name) || "iPad" }] };
       st.orders.unshift(o); dsave(st); return { id: o.id };
     },
-    async listOrders(){ const st = dget(); if(!st.staff) return []; return clone(st.orders.map(o => ({ ...o, card_count: o.cards.length }))); },
+    async listOrders(){ const st = dget(); if(!st.staff) return []; return clone(st.orders.filter(o => st.staff.role !== "partner" || routesThroughPartner(o)).map(o => ({ ...o, card_count: o.cards.length }))); },
     async auctionOrders(){ const st = dget(); if(!st.staff || !["owner","staff"].includes(st.staff.role)) throw new Error("Only PBG staff can see auctions"); return clone(st.orders.filter(o => o.auction_house)); },
-    async getOrder(id){ const o = dget().orders.find(x => x.id === id); if(!o) throw new Error("Order not found"); return clone(o); },
+    async getOrder(id){ const st = dget(), o = st.orders.find(x => x.id === id); if(!o || (st.staff && st.staff.role === "partner" && !routesThroughPartner(o))) throw new Error("Order not found"); return clone(o); },
     async deleteOrder(id){ const st = dget(); if(!st.staff || st.staff.role !== "owner") throw new Error("Only an owner can delete orders"); st.orders = st.orders.filter(x => x.id !== id); dsave(st); },
     async setStage(id, code, note, visible, email){
       const st = dget(), o = st.orders.find(x => x.id === id);
-      if(st.staff && st.staff.role === "partner" && !["at_partner","prep_done"].includes(code)) throw new Error("Partners can only set prep stages");
+      if(st.staff && st.staff.role === "partner"){
+        if(!["at_partner","prep_done"].includes(code)) throw new Error("Partners can only set prep stages");
+        if(!routesThroughPartner(o)) throw new Error("Partners can only update grading submissions and orders with prep");
+      }
       o.current_stage = code; o.updated_at = new Date().toISOString();
       if(code === "ready" && !o.ready_at) o.ready_at = o.updated_at;
       if(code === "auction_paid" && !o.auction_paid_at) o.auction_paid_at = o.updated_at;
