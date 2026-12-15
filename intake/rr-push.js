@@ -126,6 +126,7 @@
     const c0 = s.customer, name = `${c0.first} ${c0.last}`.trim();
     const grading = GRADERS.has(s.grader) ? s.grader : "";
     const alsoGrading = grading ? ` PBG is also submitting it to ${grading} ${s.tier || ""}.`.replace(/\s+\./, ".") : "";
+    const restoreOnly = !grading && cards.length > 0 && cards.every(c => c.repair && !c.clean && !c.eval);
     const pbgNote = c => [
       `From PBG. PBG order ${s.ticket}.`,
       `Service: ${workOf(c)}`,
@@ -134,7 +135,7 @@
       c.repair && c.repairNote ? `Needs: ${c.repairNote}` : "",
       c.repair && c.repairPrice ? `PBG customer repair price: $${(+c.repairPrice).toFixed(2)} (${c.repairOff || 10}% off the $${(+c.repairList).toFixed(2)} total${c.repairSurcharge ? `: $${(+c.repairBase).toFixed(2)} repair + $${(+c.repairSurcharge).toFixed(2)} value surcharge` : ""}). PBG collects this estimate at payment. Adjust later if the final price differs.` : (c.repair ? `PBG customer: ${discount()}% off the repair total (repair + value surcharge). ${c.repairCustom ? "Card value is over the surcharge table: custom quote, collected at PBG once priced." : "PBG collects the repair at payment."}` : ""),
       (c.clean || c.eval) ? `${[c.clean && "Prep", c.eval && "Pre-grade evaluation"].filter(Boolean).join(" and ")} paid at PBG. This order is the work ticket, not a second bill.` : "",
-      `Dropped off at PBG.${alsoGrading}`
+      `Dropped off at PBG.${alsoGrading}${restoreOnly ? " Restoration only, with no grading." : ""}`
     ].filter(Boolean).join("\n");
     const works = [...new Set(cards.map(workOf))];
     const serviceLine = `${fromPbg(s)} · ${works.join("; ")}`.slice(0, 200);
@@ -152,8 +153,9 @@
           `Delivery: Dropped off at ${SHOP}`,
           `Received by: ${s.staff || ""}`,
           `Services: ${works.join("; ")}`,
+          restoreOnly ? "Service: restoration only. No grading company and no grading fee. The repair estimate is collected at PBG and owed to Restored Rarity." : "",
           cards.some(c => c.repair) ? "Customer agreed to Restored Rarity's Terms & Conditions on the PBG iPad for the repair cards." : "Prep and pre-grade evaluation were ordered at PBG."
-        ].join("\n"),
+        ].filter(Boolean).join("\n"),
         cards: cards.map(c => ({ name: c.name, details: details(c), service: workOf(c), grading, grade_level: grading ? (s.tier || "") : "", notes: pbgNote(c) }))
       }});
       s.rrPortal = { code: portal.code, token: portal.token, storage_key: portal.storage_key, card_ids: portal.card_ids || [], pbg_ticket: s.ticket };

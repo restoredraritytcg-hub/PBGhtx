@@ -12,7 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="../pbg-config.js?v=20261116a"></script>
 <script src="../gem-fee.js?v=20261130a"></script>
-<script src="../pbg-api.js?v=20261130b"></script>
+<script src="../pbg-api.js?v=20261215a"></script>
 <script src="../site-content.js?v=20261130a"></script>
 <script src="site-editor.js?v=20261125b"></script>
 <style>
@@ -453,6 +453,17 @@ function prompt2(title, opt = {}){
   setInterval(async () => { if(me && Date.now() - last > mins * 60000){ await PBG.signOut(); me = null; repairCode = ""; repairEdit = null; selected.clear(); bar(); location.hash = ""; signInView(); toast("Signed out after " + mins + " minutes without use."); } }, 30000);
 })();
 
+function companyLabel(o){
+  if(o.grader && o.grader !== "None") return PBG.graderName(o.grader);
+  if(o.auction_mode === "standalone") return "Auction only";
+  if(PBG.isRepairOnly(o)) return "Restoration only";
+  return "Prep only";
+}
+function payoutRepairOnly(r){
+  if(r.repair_only || PBG.isRepairOnly(r)) return true;
+  return r.grader === "None" && r.auction_mode !== "standalone" && !+r.graded_count && !+r.eval_count && !+r.prep_count && +r.repair_owed > 0;
+}
+
 /* ---------- order list ---------- */
 async function list(){
   $("#app").innerHTML = `<div class="wrap"><div class="empty">Loading orders…</div></div>`;
@@ -471,14 +482,14 @@ function drawList(){
     <div class="top"><h1>Grading orders</h1>
       <input class="t search" id="q" placeholder="Search ticket, name, phone or grader order #" value="${esc(view.q)}"></div>
     <div class="groups">${visibleGroups.map(([k, l, f]) => `<button class="chip" data-g="${k}" aria-pressed="${view.group===k}">${l}<b>${base.filter(f).length}</b></button>`).join("")}</div>
-    <div class="graders"><button class="chip" data-gr="all" aria-pressed="${view.grader==="all"}">All companies</button>${graders.map(x => `<button class="chip" data-gr="${esc(x)}" aria-pressed="${view.grader===x}">${x === "None" ? "Prep only" : esc(PBG.graderName(x))}</button>`).join("")}</div>
+    <div class="graders"><button class="chip" data-gr="all" aria-pressed="${view.grader==="all"}">All companies</button>${graders.map(x => `<button class="chip" data-gr="${esc(x)}" aria-pressed="${view.grader===x}">${x === "None" ? "No grading" : esc(PBG.graderName(x))}</button>`).join("")}</div>
     <div class="table">
       <div class="row h"><span></span><span>Ticket</span><span>Customer</span><span class="hide-sm">Company</span><span>Stage</span><span class="hide-sm">Updated</span></div>
       ${rows.length ? rows.map(o => { const s = info(o); return `<div class="row" data-id="${o.id}">
         <span><input type="checkbox" data-sel="${o.id}" aria-label="Select ${esc(o.ticket)}" ${selected.has(o.id) ? "checked" : ""}></span>
-        <span><span class="tk">${esc(o.ticket)}</span><small>${o.card_count} card${o.card_count===1?"":"s"}${o.has_prep ? ' &nbsp;<span class="tag">Prep</span>' : ""}${o.rr_code ? `<br>Restored Rarity ${esc(o.rr_code)}` : ""}</small></span>
+        <span><span class="tk">${esc(o.ticket)}</span><small>${o.card_count} card${o.card_count===1?"":"s"}${o.has_prep ? ' &nbsp;<span class="tag">Prep</span>' : ""}${PBG.isRepairOnly(o) ? ' &nbsp;<span class="tag">Restoration</span>' : ""}${o.rr_code ? `<br>Restored Rarity ${esc(o.rr_code)}` : ""}</small></span>
         <span>${esc(o.customer_first)} ${esc(o.customer_last)}<small>${me.role === "partner" ? "" : esc(o.phone)}</small></span>
-        <span class="hide-sm">${o.grader === "None" ? (o.auction_mode === "standalone" ? "Auction only" : "Prep only") : esc(PBG.graderName(o.grader))}<small>${esc(o.tier || "")}${o.auction_house ? (o.tier ? " · " : "") + "Auction: " + esc(o.auction_house === "Best fit" ? "PBG picks" : o.auction_house) : ""}</small></span>
+        <span class="hide-sm">${esc(companyLabel(o))}<small>${o.grader === "None" ? "" : esc(o.tier || "")}${o.auction_house ? ((o.grader === "None" ? "" : o.tier ? " · " : "") + "Auction: " + esc(o.auction_house === "Best fit" ? "PBG picks" : o.auction_house)) : ""}</small></span>
         <span><span class="stage ${s.cls}">${esc(s.cur.label)}</span><div class="prog"><i style="width:${s.pct}%"></i></div></span>
         <span class="hide-sm"><small>${ago(o.updated_at || o.created_at)}</small></span></div>`; }).join("")
       : `<div class="empty">${orders.length ? "No orders match these filters." : "No orders yet. Submissions from the shop iPad show up here."}</div>`}
@@ -545,6 +556,7 @@ async function detail(id){
   const cust = PBG.customerTotal(o);
   const owedRR = Math.round(((+o.rr_share || 0) + rep.amt) * 100) / 100;
   const hammer = o.cards.reduce((a, c) => a + (+c.hammer_price || 0), 0);
+  const repairOnly = PBG.isRepairOnly(o);
   const workWords = [o.cards.some(c => c.clean) && "prep", o.cards.some(c => c.eval) && "pre-grade evaluation", o.cards.some(c => c.repair) && "repair"].filter(Boolean);
   const workList = workWords.length < 2 ? (workWords[0] || "partner work") : workWords.length === 2 ? workWords.join(" and ") : workWords.slice(0, -1).join(", ") + ", and " + workWords[workWords.length - 1];
   let prevPhase = null;
@@ -562,7 +574,7 @@ async function detail(id){
           <div><span>Email</span><b>${o.email ? `<a href="mailto:${esc(o.email)}">${esc(o.email)}</a>` : "None"}</b></div>
           <div><span>Reach by</span><b>${esc(o.contact_pref || "Text")}</b></div>
           <div><span>Mailing address</span><b>${esc(o.mailing_address || "None")}</b></div>`}
-          <div><span>Grading</span><b>${o.grader === "None" ? (o.auction_mode === "standalone" ? "None, auction only" : "None, prep only") : esc(PBG.graderName(o.grader) + " " + (o.tier || ""))}</b></div>
+          <div><span>${repairOnly ? "Service" : "Grading"}</span><b>${o.grader === "None" ? (o.auction_mode === "standalone" ? "None, auction only" : repairOnly ? "Restoration only, no grading" : "None, prep only") : esc(PBG.graderName(o.grader) + " " + (o.tier || ""))}</b></div>
           ${o.auction_house ? `<div><span>Auction</span><b>${esc(o.auction_house === "Best fit" ? "PBG picks the house" : o.auction_house)}${o.auction_mode === "after_grading" ? ", after grading" : ""}</b></div>
           ${partner ? "" : `<div><span>Pay the customer by</span><b>${esc(o.payout_method || "Not set")}${o.payout_details ? ": " + esc(o.payout_details) : ""}</b></div>
           <div><span>Hammer total, owed to customer</span><b>${money(hammer)}</b></div>`}` : ""}
@@ -571,7 +583,8 @@ async function detail(id){
           ${o.grader && o.grader !== "None" ? `<div><span>Gem fees</span><b id="gemFees">${money(o.gem_fees || 0)}</b><small style="display:block;color:var(--steel);font-size:12px">${(+o.gem_fees || 0) ? `Added after grading from the graded value (${o.gem_count || 0} card${+o.gem_count === 1 ? "" : "s"}). Included in the total. $20 per full $2,000, cap $50,000.` : "None yet. Enter each card's graded value when it comes back. Not charged at drop-off."}</small></div>` : ""}
           ${rep.cards ? `<div><span>Restored Rarity repairs (${rep.cards})</span><b>${rep.amt ? money(rep.amt) : "Not priced yet"}</b><small style="display:block;color:var(--steel);font-size:12px">${rep.legacy ? "Includes a quote entered earlier. " : ""}${rep.estimated ? "Estimate with PBG's 10% off. " : ""}Collected at PBG at payment. Adjust later if Restored Rarity's final price differs.</small></div>
           ${o.repair_paid ? `<div><span>Repairs collected</span><b>${money(o.repair_paid)}</b><small style="display:block;color:var(--steel);font-size:12px">${o.repair_paid_method ? esc(o.repair_paid_method) + ", " : ""}${fmtDate(o.repair_paid_at)}. Recorded collection. The amount owed is the earlier quote or the estimate.</small></div>` : ""}` : ""}
-          ${me.role === "owner" ? `<div><span>Owed to ${o.grader === "None" ? "grader" : esc(PBG.graderName(o.grader))}</span><b>${money(o.grader_fees)}</b></div><div><span>PBG share</span><b>${money(o.pbg_share)}</b></div>` : ""}
+          ${me.role === "owner" && o.grader && o.grader !== "None" ? `<div><span>Owed to ${esc(PBG.graderName(o.grader))}</span><b>${money(o.grader_fees)}</b></div>` : ""}
+          ${me.role === "owner" ? `<div><span>PBG share</span><b>${money(o.pbg_share)}</b></div>` : ""}
           ${["owner","partner"].includes(me.role) ? `<div><span>Restored Rarity services</span><b>${money(o.rr_share)}</b><small style="display:block;color:var(--steel);font-size:12px">Grading, evaluations, prep and gem services.</small></div>
           <div><span>Owed to Restored Rarity</span><b>${money(owedRR)}</b><small style="display:block;color:var(--steel);font-size:12px">Services ${money(o.rr_share)} + repairs ${money(rep.amt)}. Owed from check-in.</small></div>` : ""}
         </div>
@@ -605,8 +618,8 @@ async function detail(id){
               ${repairPriceField(c)}
               ${partner || o.grader === "None" ? "" : `<label class="f">Graded value $<input class="t" data-f="graded_value" data-gem-for="${esc(c.id)}" type="number" inputmode="decimal" min="0" step="1" value="${esc(c.graded_value ?? "")}" placeholder="Value after grading"></label>
               <p data-gem-out style="grid-column:1/-1;margin:0;color:var(--steel);font-size:13px;font-weight:650"></p>`}
-              ${partner ? "" : `<label class="f">Grade<input class="t" data-f="grade" value="${esc(c.grade)}" placeholder="${esc(o.grader === "None" ? "" : "e.g. " + PBG.graderName(o.grader) + " 10")}"></label>
-              <label class="f">Cert number<input class="t" data-f="cert_number" value="${esc(c.cert_number)}"></label>
+              ${partner ? "" : `${repairOnly ? "" : `<label class="f">Grade<input class="t" data-f="grade" value="${esc(c.grade)}" placeholder="${esc(o.grader === "None" ? "" : "e.g. " + PBG.graderName(o.grader) + " 10")}"></label>
+              <label class="f">Cert number<input class="t" data-f="cert_number" value="${esc(c.cert_number)}"></label>`}
               <label class="f">Card status<input class="t" data-f="card_status" value="${esc(c.card_status)}" placeholder="e.g. Pulled, returned ungraded"></label>
               ${o.auction_house ? `<label class="f">Hammer price $<input class="t" data-f="hammer_price" type="number" inputmode="decimal" value="${esc(c.hammer_price)}"></label>
               <label class="f">Auction lot link<input class="t" data-f="auction_lot_url" value="${esc(c.auction_lot_url)}" placeholder="https://…"></label>` : ""}`}
@@ -616,7 +629,7 @@ async function detail(id){
     </div>
 
     <div>
-      <div class="panel"><h2>Stages for ${o.grader === "None" ? "prep only" : esc(PBG.graderName(o.grader))}</h2>
+      <div class="panel"><h2>Stages for ${repairOnly ? "restoration only" : o.grader === "None" ? "prep only" : esc(PBG.graderName(o.grader))}</h2>
         <ul class="track">${s.list.map((st, i) => { const grp = st.phase !== prevPhase ? `<span class="grp">${lastPhase(st.phase)}</span>` : ""; prevPhase = st.phase;
           return `${grp ? `<li style="display:block;padding:0">${grp}</li>` : ""}<li class="${i < s.idx ? "done" : i === s.idx ? "cur" : ""}"><i></i><span>${esc(st.label)}</span><small>${reached[st.code] ? fmtDate(reached[st.code]) : ""}</small></li>`; }).join("")}</ul>
       </div>
@@ -653,8 +666,8 @@ async function detail(id){
 
       <div class="panel"><h2>Shipping and notes</h2>
         <div style="display:grid;gap:10px;margin-top:12px">
-          <label class="f">${o.grader === "None" ? "Reference number" : esc(PBG.graderName(o.grader)) + " submission number"}<input class="t" id="gno" value="${esc(o.grader_order_no)}"></label>
-          <label class="f">Tracking to grader<input class="t" id="otr" value="${esc(o.outbound_tracking)}"></label>
+          ${repairOnly ? "" : `<label class="f">${o.grader === "None" ? "Reference number" : esc(PBG.graderName(o.grader)) + " submission number"}<input class="t" id="gno" value="${esc(o.grader_order_no)}"></label>
+          <label class="f">Tracking to grader<input class="t" id="otr" value="${esc(o.outbound_tracking)}"></label>`}
           <label class="f">Return tracking (customer can see this)<input class="t" id="rtr" value="${esc(o.return_tracking)}"></label>
           <label class="f">Internal notes (staff only)<textarea class="t" id="inote">${esc(o.internal_notes)}</textarea></label>
           <div><button class="btn btn-ink btn-sm" id="saveO">Save</button></div>
@@ -772,7 +785,7 @@ async function detail(id){
   };
   const so = $("#saveO"); if(so) so.onclick = async () => {
     so.disabled = true;
-    try{ await PBG.updateOrder(o.id, { grader_order_no: $("#gno").value.trim() || null, outbound_tracking: $("#otr").value.trim() || null, return_tracking: $("#rtr").value.trim() || null, internal_notes: $("#inote").value.trim() || null }); toast("Saved"); }
+    try{ await PBG.updateOrder(o.id, { grader_order_no: $("#gno") ? $("#gno").value.trim() || null : o.grader_order_no, outbound_tracking: $("#otr") ? $("#otr").value.trim() || null : o.outbound_tracking, return_tracking: $("#rtr").value.trim() || null, internal_notes: $("#inote").value.trim() || null }); toast("Saved"); }
     catch(e){ toast(e.message); } so.disabled = false;
   };
 }
@@ -1082,8 +1095,8 @@ async function payouts(){
     <div class="table">
       <div class="row h" style="grid-template-columns:minmax(88px,1.2fr) minmax(96px,.9fr) minmax(120px,.9fr) minmax(72px,.6fr) minmax(156px,.8fr) minmax(58px,.5fr) minmax(100px,.8fr) minmax(72px,.7fr) minmax(132px,.9fr);cursor:default"><span>Ticket</span><span>Date</span><span>Company</span><span>Graded</span><span>Evals / preps / gems</span><span>Mags</span><span>${partner ? "" : "Grader fees"}</span><span>${partner ? "" : "PBG"}</span><span>Restored Rarity</span></div>
       ${rows.length ? rows.map(r => `<div class="row" style="grid-template-columns:minmax(88px,1.2fr) minmax(96px,.9fr) minmax(120px,.9fr) minmax(72px,.6fr) minmax(156px,.8fr) minmax(58px,.5fr) minmax(100px,.8fr) minmax(72px,.7fr) minmax(132px,.9fr);cursor:default">
-        <span class="tk">${esc(r.ticket)}</span><span>${fmtDate(r.created_at)}</span><span>${r.grader === "None" ? "Prep only" : esc(PBG.graderName(r.grader) + " " + (r.tier || ""))}</span>
-        <span>${r.graded_count}</span><span>${r.eval_count} / ${r.prep_count} / ${r.gem_count || 0}</span><span>${r.mag_count || 0}</span><span>${partner ? "" : money(r.grader_fees)}</span><span>${partner ? "" : money(r.pbg_share)}</span><span><b>${money((+r.rr_share || 0) + (owedKnown ? +r.repair_owed || 0 : 0))}</b><small style="display:block;color:var(--steel);font-size:11px">Services ${money(r.rr_share)}</small>${owedKnown && +r.repair_owed ? `<small style="display:block;color:var(--steel);font-size:11px">Repairs owed ${money(r.repair_owed)}</small>` : ""}${+r.repair_paid ? `<small style="display:block;color:var(--steel);font-size:11px">Repairs collected ${money(r.repair_paid)}</small>` : ""}</span></div>`).join("")
+        <span class="tk">${esc(r.ticket)}</span><span>${fmtDate(r.created_at)}</span><span>${r.grader === "None" ? (r.auction_mode === "standalone" ? "Auction only" : payoutRepairOnly(r) ? "Restoration only" : "Prep only") : esc(PBG.graderName(r.grader) + " " + (r.tier || ""))}</span>
+        <span>${r.graded_count}</span><span>${r.eval_count} / ${r.prep_count} / ${r.gem_count || 0}</span><span>${r.mag_count || 0}</span><span>${partner ? "" : (payoutRepairOnly(r) ? "—" : money(r.grader_fees))}</span><span>${partner ? "" : money(r.pbg_share)}</span><span><b>${money((+r.rr_share || 0) + (owedKnown ? +r.repair_owed || 0 : 0))}</b><small style="display:block;color:var(--steel);font-size:11px">Services ${money(r.rr_share)}</small>${owedKnown && +r.repair_owed ? `<small style="display:block;color:var(--steel);font-size:11px">Repairs owed ${money(r.repair_owed)}</small>` : ""}${+r.repair_paid ? `<small style="display:block;color:var(--steel);font-size:11px">Repairs collected ${money(r.repair_paid)}</small>` : ""}</span></div>`).join("")
         : `<div class="empty">No orders in these dates.</div>`}
     </div>
     <div style="margin-top:14px;display:flex;gap:10px"><button class="btn btn-line btn-sm" id="pcsv">Copy as CSV</button></div>
