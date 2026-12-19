@@ -12,7 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="../pbg-config.js?v=20261116a"></script>
 <script src="../gem-fee.js?v=20261130a"></script>
-<script src="../pbg-api.js?v=20261219b"></script>
+<script src="../pbg-api.js?v=20261219c"></script>
 <script src="../site-content.js?v=20261130a"></script>
 <script src="site-editor.js?v=20261125b"></script>
 <style>
@@ -440,6 +440,7 @@ function companyLabel(o){
     if(o.grader && o.grader !== "None") return "Evaluate & choose · " + PBG.graderName(o.grader);
     return "Evaluate & choose";
   }
+  if(o.intake_path === "repair_grade" && o.grader && o.grader !== "None") return "Restoration, then " + PBG.graderName(o.grader);
   if(o.grader && o.grader !== "None") return PBG.graderName(o.grader);
   if(o.auction_mode === "standalone") return "Auction only";
   if(o.repair_only || (window.PBG && PBG.isRepairOnly && PBG.isRepairOnly(o))) return "Repairs only";

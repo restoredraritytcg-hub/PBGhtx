@@ -193,6 +193,7 @@
     if(!order) return null;
     if(order.intake_path) return order.intake_path;
     if(order.intent === "repair" || order.intent === "restore") return "repair";
+    if(order.intent === "repair_grade") return "repair_grade";
     if(order.intent === "evaluate") return "evaluate";
     if(order.intent === "auction" || order.auction_mode === "standalone" || (order.auction && order.auction.mode === "standalone")) return "auction";
     if(order.intent === "grade" || (order.grader && order.grader !== "None")) return "grade";
@@ -224,6 +225,7 @@
     const path = intakePathOf(order);
     if(path === "auction" || order.auction_mode === "standalone") return "Auction only";
     if(isRepairOnly(order) || path === "repair") return "Repairs only, no grading";
+    if(path === "repair_grade") return order.grader && order.grader !== "None" ? `Restoration, then ${graderName(order.grader)} ${order.tier || ""}`.trim() : "Restoration, then grading";
     if(isEvaluateChoose(order) || path === "evaluate"){
       if(order.grader && order.grader !== "None") return `Evaluate & choose, then ${graderName(order.grader)} ${order.tier || ""}`.trim();
       return "Evaluate & choose the best option";

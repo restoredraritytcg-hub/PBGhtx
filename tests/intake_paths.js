@@ -1,6 +1,6 @@
 /* node tests/intake_paths.js
-   Four intake paths: repairs only, specific grader, evaluate & choose, auction only.
-   Covers pricing, the $37 split, repair-and-grade, and staff grader assignment. */
+   Five direct-start intake paths: grading, restoration only, restoration then grading,
+   evaluate & choose, and auction only. Covers pricing, the $37 split, and staff grader assignment. */
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -54,6 +54,15 @@ assert.strictEqual(PBG.stageList(repairOrder).find(s => s.code === "at_partner")
 assert.ok(!PBG.stageList(repairOrder).some(s => s.code === "shipped_to_grader"));
 assert.strictEqual(PBG.customerTotal({ ...repairOrder, total: 31.5, repair_included: 31.5 }), 31.5);
 
+const repairGrade = {
+  intake_path: "repair_grade", grader: "PSA", tier: "Value", current_stage: "checked_in",
+  cards: [{ repair: true, clean: false, eval: false, declared_value: 100, repair_estimate: 31.5 }]
+};
+assert.ok(!PBG.isRepairOnly(repairGrade), "restoration then grading still has a grader");
+assert.strictEqual(PBG.intakePathOf(repairGrade), "repair_grade");
+assert.strictEqual(PBG.ticketServiceLabel(repairGrade), "Restoration, then PSA Value");
+assert.ok(PBG.stageList(repairGrade).some(s => s.code === "shipped_to_grader"));
+
 const gradeRepair = {
   intake_path: "grade", grader: "PSA", tier: "Value", current_stage: "checked_in",
   cards: [{ repair: true, clean: true, eval: true, declared_value: 100, repair_estimate: 31.5 }]
@@ -103,17 +112,30 @@ assert.ok(PBG.stageList(noGradeReady).find(s => s.code === "ready").customer_tex
 assert.strictEqual(PBG.remainingDue(noGradeReady), 0);
 
 const intake = fs.readFileSync(path.join(root, "intake/index.html"), "utf8");
-assert.ok(intake.includes("Repairs only"));
-assert.ok(intake.includes("Submit to a grading company"));
-assert.ok(intake.includes("Evaluate &amp; choose the best option for me"));
-assert.ok(intake.includes("Auction only"));
+assert.ok(intake.includes("Submit for Grading"));
+assert.ok(intake.includes("Restoration Only"));
+assert.ok(intake.includes("Restoration &amp; Then Grading"));
+assert.ok(intake.includes("Not Sure? Let Us Guide You"));
+assert.ok(intake.includes("Auction Only"));
+assert.ok(intake.includes('data-start="grade"'));
+assert.ok(intake.includes('data-start="repair"'));
+assert.ok(intake.includes('data-start="repair_grade"'));
+assert.ok(intake.includes('data-start="evaluate"'));
+assert.ok(intake.includes('data-start="auction"'));
+assert.ok(intake.includes("Change path"));
+assert.ok(!intake.includes("Start a submission"));
+assert.ok(!intake.includes("What are we doing with your cards?"));
 assert.ok(intake.includes("(based on natural wear, excluding any damage)"));
-assert.ok(intake.includes("Repair and then grade"));
+assert.ok(intake.includes("Repair this card before grading"));
 assert.ok(intake.includes("No grading company fee is collected"));
 assert.ok(intake.includes("EVALUATE_FEE_NOTE"));
 assert.ok(!intake.includes("[to confirm]"));
 assert.ok(!intake.includes("10Point"));
-assert.ok(fs.readFileSync(path.join(root, "intake/sw.js"), "utf8").includes('pbg-intake-v32'));
+assert.ok(fs.readFileSync(path.join(root, "intake/sw.js"), "utf8").includes('pbg-intake-v33'));
+const statusPage = fs.readFileSync(path.join(root, "status.html"), "utf8");
+assert.ok(statusPage.includes("No grading company is selected yet."));
+assert.ok(!statusPage.includes("No grading company is selected yet.."));
+assert.ok(!statusPage.includes("No grading company is selected yet.</"));
 
 const staff = fs.readFileSync(path.join(root, "staff/index.html"), "utf8");
 assert.ok(staff.includes("Assign and add grading fee"));

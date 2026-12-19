@@ -129,6 +129,7 @@
     const grading = GRADERS.has(s.grader) ? s.grader : "";
     const alsoGrading = grading ? ` PBG is also submitting it to ${grading} ${s.tier || ""}.`.replace(/\s+\./, ".") : "";
     const restoreOnly = (s.intent === "repair" || s.intakePath === "repair") || (!grading && cards.length > 0 && cards.every(c => c.repair && !c.clean && !c.eval && !c.market_eval));
+    const repairThenGrade = s.intent === "repair_grade" || s.intakePath === "repair_grade";
     const evaluateOnly = s.intent === "evaluate" || s.intakePath === "evaluate" || cards.some(c => c.market_eval);
     const pbgNote = c => [
       `From PBG. PBG order ${s.ticket}.`,
@@ -138,7 +139,7 @@
       c.repair && c.repairNote ? `Needs: ${c.repairNote}` : "",
       c.repair && c.repairPrice ? `PBG customer repair price: $${(+c.repairPrice).toFixed(2)} (${c.repairOff || 10}% off the $${(+c.repairList).toFixed(2)} total${c.repairSurcharge ? `: $${(+c.repairBase).toFixed(2)} repair + $${(+c.repairSurcharge).toFixed(2)} value surcharge` : ""}). PBG collects this estimate at payment. Adjust later if the final price differs.` : (c.repair ? `PBG customer: ${discount()}% off the repair total (repair + value surcharge). ${c.repairCustom ? "Card value is over the surcharge table: custom quote, collected at PBG once priced." : "PBG collects the repair at payment."}` : ""),
       (c.clean || c.eval || c.market_eval) ? `${[c.clean && "Prep", c.market_eval && "Evaluate and choose", !c.market_eval && c.eval && "Pre-grade evaluation"].filter(Boolean).join(" and ")} paid at PBG. This order is the work ticket, not a second bill.` : "",
-      `Dropped off at PBG.${alsoGrading}${restoreOnly ? " Repairs only, with no grading." : ""}${evaluateOnly ? " Evaluate and choose: recommend the grading company after the market evaluation. No grader selected at drop-off." : ""}`
+      `Dropped off at PBG.${alsoGrading}${restoreOnly ? " Repairs only, with no grading." : ""}${repairThenGrade ? " Restoration first, then grading." : ""}${evaluateOnly ? " Evaluate and choose: recommend the grading company after the market evaluation. No grader selected at drop-off." : ""}`
     ].filter(Boolean).join("\n");
     const works = [...new Set(cards.map(workOf))];
     const serviceLine = `${fromPbg(s)} · ${works.join("; ")}`.slice(0, 200);

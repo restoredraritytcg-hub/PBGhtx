@@ -15,7 +15,7 @@ alter table public.orders add column if not exists market_eval_fees numeric(10,2
 alter table public.orders add column if not exists dropoff_collected numeric(10,2);
 
 comment on column public.orders.intake_path is
-  'Intake path: repair, grade, evaluate, or auction. Evaluate starts with grader None until staff assign a company.';
+  'Intake path: repair, grade, repair_grade, evaluate, or auction. Evaluate starts with grader None until staff assign a company.';
 comment on column public.orders.market_eval_count is
   'Cards sold Evaluate & choose market evaluation ($20 of the $37 path).';
 comment on column public.orders.market_eval_fees is
