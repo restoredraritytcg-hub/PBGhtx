@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="pbg-config.js?v=20261116a"></script>
-<script src="pbg-api.js?v=20261130b"></script>
+<script src="pbg-api.js?v=20261219a"></script>
 <style>
 :root{--red:#E31B23;--panel:#151515;--line:#2E2E2E;--smoke:#B4B4B4;--green:#2BD46A}
 *{box-sizing:border-box}
@@ -90,7 +90,7 @@ const HELP = `<section><div class="help"><div><b>Questions about your order?</b>
 function notFound(){
   let demo = "";
   if(PBG.mode === "demo"){
-    demo = `<div class="demo"><b>Demo mode.</b> Pick a sample order to see what customers see:${PBG.demoTokens().map(t => `<a href="#${t.token}">${esc(t.ticket)}: ${esc(t.name)}, ${t.grader === "None" ? "prep only" : esc(PBG.graderName(t.grader))}</a>`).join("")}</div>`;
+    demo = `<div class="demo"><b>Demo mode.</b> Pick a sample order to see what customers see:${PBG.demoTokens().map(t => `<a href="#${t.token}">${esc(t.ticket)}: ${esc(t.name)}, ${t.repair_only ? "repairs only" : t.evaluate_choose ? "evaluate & choose" : t.grader === "None" ? (t.auction ? "auction" : "prep only") : esc(PBG.graderName(t.grader))}</a>`).join("")}</div>`;
   }
   $("#app").innerHTML = `<div class="hero"><h1>We couldn't find that order</h1>
     <p class="muted" style="margin-top:12px">Use the link or QR code on your PBG receipt. If it still won't open, call the shop with your ticket number and we'll look it up.</p></div>${demo}${HELP}`;
@@ -108,8 +108,10 @@ async function load(){
   const reached = {}; (o.events || []).forEach(e => { if(!reached[e.stage]) reached[e.stage] = e.at; });
   const pct = Math.round(idx / Math.max(1, list.length - 1) * 100);
   const gname = o.grader === "None" ? null : PBG.graderName(o.grader);
+  const repairOnly = PBG.isRepairOnly(o);
+  const evaluateChoose = PBG.isEvaluateChoose(o);
   const house = o.auction_house && o.auction_house !== "Best fit" ? o.auction_house : "the auction house";
-  const phaseName = p => ({ shop: "At PBG", partner: "Prep with Restored Rarity TCG", ship: "Shipping", grader: "At " + gname, auction: "Auction at " + house }[p]);
+  const phaseName = p => ({ shop: "At PBG", partner: repairOnly ? "Restoration with Restored Rarity TCG" : evaluateChoose ? "Evaluation with Restored Rarity TCG" : "Prep with Restored Rarity TCG", ship: "Shipping", grader: "At " + gname, auction: "Auction at " + house }[p]);
   const hammer = o.cards.reduce((a, c) => a + (+c.hammer_price || 0), 0);
   const notes = (o.events || []).filter(e => e.note).reverse();
   const done = ["ready","picked_up","auction_sold","auction_paid"].includes(o.current_stage);
@@ -120,7 +122,9 @@ async function load(){
     <div class="hero">
       <p class="tk">Ticket ${esc(o.ticket)} &nbsp; Checked in ${fmt(o.created_at)}</p>
       <h1>Hi ${esc(o.first_name)}, here's where your cards are.</h1>
-      <p class="muted" style="margin-top:8px">${o.cards.length} card${o.cards.length === 1 ? "" : "s"} ${gname ? `for ${esc(gname)} ${esc(o.tier || "")} grading` : o.auction_house ? "for auction" : "for prep with Restored Rarity TCG"}${o.auction_house ? (gname ? `, then auction at ${esc(house)}` : ` at ${esc(house)}`) : ""}.</p>
+      <p class="muted" style="margin-top:8px">${o.cards.length} card${o.cards.length === 1 ? "" : "s"} ${evaluateChoose ? (gname ? `for Evaluate &amp; choose, then ${esc(gname)} ${esc(o.tier || "")} grading` : "for Evaluate &amp; choose with Restored Rarity TCG. No grading company is selected yet.") : gname ? `for ${esc(gname)} ${esc(o.tier || "")} grading` : o.auction_house ? "for auction" : repairOnly ? "for repairs only with Restored Rarity TCG" : "for prep with Restored Rarity TCG"}${o.auction_house ? (gname ? `, then auction at ${esc(house)}` : ` at ${esc(house)}`) : ""}.</p>
+      ${repairOnly && !(o.current_stage === "ready" && o.payment_when === "pickup") ? `<p style="color:#fff;margin-top:10px">Ticket total <b>$${PBG.customerTotal(o).toFixed(2)}</b>${o.payment_when === "pickup" ? ", due at pickup" : ", paid at drop-off"}. That total is the repair estimate. No grading fee.</p>` : ""}
+      ${evaluateChoose && !(o.current_stage === "ready" && o.payment_when === "pickup") ? `<p style="color:#fff;margin-top:10px">Ticket total <b>$${PBG.customerTotal(o).toFixed(2)}</b>${o.payment_when === "pickup" ? ", due at pickup" : ""}. Evaluate &amp; choose is $37 per card. ${gname ? `Recommended company: ${esc(gname)} ${esc(o.tier || "")}.` : "The grading company is assigned after the evaluation."}</p>` : ""}
       <div class="now"><span>${done ? "Good news" : "Current stage"}</span><h2>${esc(cur.label)}</h2><p>${esc(cur.customer_text)}</p>
         ${o.auction_house && hammer ? `<p style="color:#fff;margin-top:10px">Hammer price so far: <b>$${hammer.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>. You get 100% of it.</p>` : ""}
         ${o.current_stage === "ready" && o.payment_when === "pickup" ? `<p style="color:#fff;margin-top:10px">Balance due at pickup: <b>$${PBG.customerTotal(o).toFixed(2)}</b></p>` : ""}</div>
@@ -141,7 +145,7 @@ async function load(){
     <section><h2>Your cards</h2><div class="cards">${o.cards.map(c => { const img = PBG.photoUrl(c.front_path); return `<div class="card">
       ${img ? `<img src="${esc(img)}" alt="${esc(c.name)}" loading="lazy">` : `<div class="noimg">No photo</div>`}
       <div><h3>${esc(c.name)}</h3><p class="meta">${esc([c.year, c.set_name, c.card_number && "#" + c.card_number, c.variant].filter(Boolean).join(", "))}</p>
-        <div class="chips">${(c.gem || c.gem_fee) ? `<span class="chip" style="background:#5A4600">Gem fee${c.gem_fee ? " $" + (+c.gem_fee).toFixed(2) : ""}</span>` : ""}${c.eval ? '<span class="chip">Full evaluation</span>' : ""}${c.clean ? '<span class="chip">Prep</span>' : ""}${c.repair ? '<span class="chip">Repair with Restored Rarity</span>' : ""}</div>
+        <div class="chips">${(c.gem || c.gem_fee) ? `<span class="chip" style="background:#5A4600">Gem fee${c.gem_fee ? " $" + (+c.gem_fee).toFixed(2) : ""}</span>` : ""}${c.market_eval ? '<span class="chip">Evaluate &amp; choose</span>' : c.eval ? '<span class="chip">Full evaluation</span>' : ""}${c.clean ? '<span class="chip">Prep</span>' : ""}${c.repair ? '<span class="chip">Repair with Restored Rarity</span>' : ""}</div>
         ${c.eval_result ? `<p class="eval"><b>Evaluation:</b> ${esc(c.eval_result)}</p>` : ""}
         ${(c.gem || c.gem_fee) ? `<p class="eval"><b>Gem fee: $${(+c.gem_fee || 0).toFixed(2)}</b>. Added after grading from the graded value. Not charged at drop-off.</p>` : ""}
         ${c.repair ? `<p class="eval">${(() => { const d = PBG.cardRepairDue(c); const over = "$" + Number(PBG.REPAIR_CUSTOM_OVER).toLocaleString("en-US"); const tail = " Collected at PBG at payment. Adjust later if Restored Rarity's final price differs."; if(d.source === "legacy") return `<b>Quoted earlier: $${d.amount.toFixed(2)}</b>.${tail}`; if(d.source === "estimate") return `<b>Repair estimate: $${d.amount.toFixed(2)}</b>. An estimate based on Restored Rarity's prices with PBG's 10% off.${tail}`; if(d.source === "custom") return `<b>Repair quote: $${d.amount.toFixed(2)}</b> (card over ${over}).${tail}`; return `Repair with Restored Rarity. PBG collects the estimate at payment (Restored Rarity's price with 10% off). A card over ${over} is a custom quote.`; })()}</p>` : ""}

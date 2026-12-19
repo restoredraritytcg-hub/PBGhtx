@@ -104,7 +104,7 @@
   const fileName = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   const details = c => [c.set, c.number, c.year].filter(Boolean).join(" · ");
   const serviceOf = c => REPAIR_SERVICE[c.repairType] || c.repairType || REPAIR_SERVICE.base;
-  const partnerCards = s => (s.cards || []).filter(c => c.clean || c.eval || c.repair);
+  const partnerCards = s => (s.cards || []).filter(c => c.clean || c.eval || c.repair || c.market_eval);
   // One line the Restored Rarity portal shows on the order: where it came from, and the PBG ticket it is tied to.
   const fromPbg = s => `From PBG · ${s.ticket}`;
   const GRADERS = new Set(["PSA", "CGC", "BGS", "TAG"]);
@@ -113,8 +113,10 @@
   const workOf = c => {
     const parts = [];
     if(c.repair) parts.push(serviceOf(c));
-    if(c.eval) parts.push("Pre-grade evaluation");
+    if(c.market_eval) parts.push("Evaluate and choose");
+    else if(c.eval) parts.push("Pre-grade evaluation");
     if(c.clean) parts.push("Prep");
+    if(c.crackOut) parts.push("Slab crack-out");
     return parts.join(" + ") || "Prep";
   };
 
@@ -126,6 +128,8 @@
     const c0 = s.customer, name = `${c0.first} ${c0.last}`.trim();
     const grading = GRADERS.has(s.grader) ? s.grader : "";
     const alsoGrading = grading ? ` PBG is also submitting it to ${grading} ${s.tier || ""}.`.replace(/\s+\./, ".") : "";
+    const restoreOnly = (s.intent === "repair" || s.intakePath === "repair") || (!grading && cards.length > 0 && cards.every(c => c.repair && !c.clean && !c.eval && !c.market_eval));
+    const evaluateOnly = s.intent === "evaluate" || s.intakePath === "evaluate" || cards.some(c => c.market_eval);
     const pbgNote = c => [
       `From PBG. PBG order ${s.ticket}.`,
       `Service: ${workOf(c)}`,
@@ -133,8 +137,8 @@
       c.value ? `Declared value: $${String(c.value).replace(/^\$/, "")}` : "",
       c.repair && c.repairNote ? `Needs: ${c.repairNote}` : "",
       c.repair && c.repairPrice ? `PBG customer repair price: $${(+c.repairPrice).toFixed(2)} (${c.repairOff || 10}% off the $${(+c.repairList).toFixed(2)} total${c.repairSurcharge ? `: $${(+c.repairBase).toFixed(2)} repair + $${(+c.repairSurcharge).toFixed(2)} value surcharge` : ""}). PBG collects this estimate at payment. Adjust later if the final price differs.` : (c.repair ? `PBG customer: ${discount()}% off the repair total (repair + value surcharge). ${c.repairCustom ? "Card value is over the surcharge table: custom quote, collected at PBG once priced." : "PBG collects the repair at payment."}` : ""),
-      (c.clean || c.eval) ? `${[c.clean && "Prep", c.eval && "Pre-grade evaluation"].filter(Boolean).join(" and ")} paid at PBG. This order is the work ticket, not a second bill.` : "",
-      `Dropped off at PBG.${alsoGrading}`
+      (c.clean || c.eval || c.market_eval) ? `${[c.clean && "Prep", c.market_eval && "Evaluate and choose", !c.market_eval && c.eval && "Pre-grade evaluation"].filter(Boolean).join(" and ")} paid at PBG. This order is the work ticket, not a second bill.` : "",
+      `Dropped off at PBG.${alsoGrading}${restoreOnly ? " Repairs only, with no grading." : ""}${evaluateOnly ? " Evaluate and choose: recommend the grading company after the market evaluation. No grader selected at drop-off." : ""}`
     ].filter(Boolean).join("\n");
     const works = [...new Set(cards.map(workOf))];
     const serviceLine = `${fromPbg(s)} · ${works.join("; ")}`.slice(0, 200);
@@ -152,8 +156,10 @@
           `Delivery: Dropped off at ${SHOP}`,
           `Received by: ${s.staff || ""}`,
           `Services: ${works.join("; ")}`,
+          restoreOnly ? "Service: repairs only. No grading company and no grading fee. The repair estimate is collected at PBG and owed to Restored Rarity." : "",
+          evaluateOnly ? "Service: Evaluate and choose. Full grade eval plus market evaluation. No grading company selected at drop-off." : "",
           cards.some(c => c.repair) ? "Customer agreed to Restored Rarity's Terms & Conditions on the PBG iPad for the repair cards." : "Prep and pre-grade evaluation were ordered at PBG."
-        ].join("\n"),
+        ].filter(Boolean).join("\n"),
         cards: cards.map(c => ({ name: c.name, details: details(c), service: workOf(c), grading, grade_level: grading ? (s.tier || "") : "", notes: pbgNote(c) }))
       }});
       s.rrPortal = { code: portal.code, token: portal.token, storage_key: portal.storage_key, card_ids: portal.card_ids || [], pbg_ticket: s.ticket };

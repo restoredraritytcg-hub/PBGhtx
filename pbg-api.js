@@ -144,6 +144,78 @@
     return r2(base + Math.max(0, r2(due - (+order.repair_included || 0))));
   }
 
+  // Evaluate & choose: $17 full grade eval + $20 market evaluation = $37/card.
+  // Confirmed split: $12 PBG / $25 Restored Rarity per card.
+  // The $17 keeps the existing eval split (PBG $2 / RR $15). The extra $20 is
+  // tracked separately (PBG $10 / RR $10) so the $37 total lands on $12 / $25.
+  const EVALUATE_CHOOSE = {
+    evalPrice: 17,
+    marketEvalPrice: 20,
+    price: 37,
+    pbgShare: 12,
+    rrShare: 25,
+    pbgPerEval: 2,
+    pbgPerMarketEval: 10
+  };
+  function evaluateChoosePrice(rules){
+    const evalPrice = rules && rules.evalPrice != null ? +rules.evalPrice : EVALUATE_CHOOSE.evalPrice;
+    const market = rules && rules.marketEvalPrice != null ? +rules.marketEvalPrice : EVALUATE_CHOOSE.marketEvalPrice;
+    return r2(evalPrice + market);
+  }
+  function evaluateChooseSplit(rules){
+    const sp = (rules && rules.split) || {};
+    const evalPrice = rules && rules.evalPrice != null ? +rules.evalPrice : EVALUATE_CHOOSE.evalPrice;
+    const market = rules && rules.marketEvalPrice != null ? +rules.marketEvalPrice : EVALUATE_CHOOSE.marketEvalPrice;
+    const pbgEval = sp.pbgPerEval != null ? +sp.pbgPerEval : EVALUATE_CHOOSE.pbgPerEval;
+    const pbgMarket = sp.pbgPerMarketEval != null ? +sp.pbgPerMarketEval : EVALUATE_CHOOSE.pbgPerMarketEval;
+    const pbg = r2(pbgEval + pbgMarket);
+    const rr = r2((evalPrice - pbgEval) + (market - pbgMarket));
+    return { price: r2(evalPrice + market), pbg, rr, evalPrice, marketEvalPrice: market, pbgPerEval: pbgEval, pbgPerMarketEval: pbgMarket };
+  }
+
+  function intakePathOf(order){
+    if(!order) return null;
+    if(order.intake_path) return order.intake_path;
+    if(order.intent === "repair" || order.intent === "restore") return "repair";
+    if(order.intent === "evaluate") return "evaluate";
+    if(order.intent === "auction" || order.auction_mode === "standalone" || (order.auction && order.auction.mode === "standalone")) return "auction";
+    if(order.intent === "grade" || (order.grader && order.grader !== "None")) return "grade";
+    const cards = order.cards;
+    if(Array.isArray(cards) && cards.length && cards.every(c => c && c.market_eval)) return "evaluate";
+    if(Array.isArray(cards) && cards.length && cards.every(c => c && c.repair && !c.clean && !c.eval && !c.market_eval)) return "repair";
+    return null;
+  }
+  // Restoration only: no grading company, and every card is a repair with no prep or evaluation.
+  function isRepairOnly(order){
+    if(!order) return false;
+    if(intakePathOf(order) === "repair") return true;
+    const auction = order.auction_mode === "standalone" || (order.auction && order.auction.mode === "standalone");
+    if(auction) return false;
+    if(order.grader && order.grader !== "None") return false;
+    const cards = order.cards;
+    if(!Array.isArray(cards) || !cards.length) return !!order.repair_only;
+    if(cards.length === 1 && cards[0] && cards[0].count != null && cards[0].repair == null) return !!order.repair_only;
+    return cards.every(c => c && c.repair && !c.clean && !c.eval && !c.market_eval);
+  }
+  function isEvaluateChoose(order){
+    if(!order) return false;
+    if(intakePathOf(order) === "evaluate") return true;
+    const cards = order.cards;
+    return Array.isArray(cards) && cards.length > 0 && cards.every(c => c && c.market_eval);
+  }
+  function ticketServiceLabel(order){
+    if(!order) return "";
+    const path = intakePathOf(order);
+    if(path === "auction" || order.auction_mode === "standalone") return "Auction only";
+    if(isRepairOnly(order) || path === "repair") return "Repairs only, no grading";
+    if(isEvaluateChoose(order) || path === "evaluate"){
+      if(order.grader && order.grader !== "None") return `Evaluate & choose, then ${graderName(order.grader)} ${order.tier || ""}`.trim();
+      return "Evaluate & choose the best option";
+    }
+    if(!order.grader || order.grader === "None") return "No grading";
+    return `${graderName(order.grader)} ${order.tier || ""}`.trim();
+  }
+
   // Every submission stops at Restored Rarity, including a no-grader or auction-only ticket.
   // has_prep is paid prep or a full evaluation. It does not decide this path.
   function stageList(order, rows){
@@ -160,8 +232,61 @@
     list = list.concat(by(order.auction_house && !declined ? "*auction" : "*post"));
     const name = graderName(order.grader), house = order.auction_house && order.auction_house !== "Best fit" ? order.auction_house : "the auction house";
     const fill = t => t.replaceAll("{grader}", name).replaceAll("{house}", house);
-    return list.map(r => ({ ...r, label: fill(r.label), customer_text: fill(r.customer_text),
-      phase: r.grader === "*pre" || r.grader === "*post" ? "shop" : r.grader === "*partner" ? "partner" : r.grader === "*ship" ? "ship" : r.grader === "*auction" ? "auction" : "grader" }));
+    const restore = isRepairOnly(order);
+    const evaluate = isEvaluateChoose(order);
+    return list.map(r => {
+      let label = fill(r.label), customer_text = fill(r.customer_text);
+      // Stored stage names stay as they are. A repair-only ticket says restoration on screen.
+      if(restore && r.code === "at_partner"){ label = "With Restored Rarity for restoration"; customer_text = "Your cards are with our partner, Restored Rarity TCG, for repair."; }
+      if(restore && r.code === "prep_done"){ label = "Restoration complete"; customer_text = "The repair is finished and your cards are back at PBG."; }
+      if(evaluate && r.code === "at_partner"){ label = "With Restored Rarity for evaluation"; customer_text = "Your cards are with our partner, Restored Rarity TCG, for a full evaluation and a market recommendation."; }
+      if(evaluate && r.code === "prep_done"){ label = "Evaluation complete"; customer_text = "The evaluation is finished. PBG will confirm the recommended grading company with you."; }
+      return { ...r, label, customer_text,
+        phase: r.grader === "*pre" || r.grader === "*post" ? "shop" : r.grader === "*partner" ? "partner" : r.grader === "*ship" ? "ship" : r.grader === "*auction" ? "auction" : "grader" };
+    });
+  }
+
+  // After Evaluate & choose, staff assign the recommended grading company.
+  // Grading fees were not collected at drop-off; they are added to the ticket then.
+  function assignGraderPatch(order, grader, tier, rules, graders){
+    if(!order) throw new Error("Order not found");
+    if(!isEvaluateChoose(order) && order.intake_path !== "evaluate") throw new Error("Only an Evaluate & choose order can have a grading company assigned later.");
+    if(!grader || grader === "None") throw new Error("Pick a grading company.");
+    if(!tier) throw new Error("Pick a service level.");
+    const list = graders || [];
+    const g = list.find(x => x.name === grader);
+    const t = g && (g.tiers || []).find(x => x.name === tier);
+    if(list.length && !t) throw new Error("That service level is not on this grading company.");
+    const markup = rules && rules.markup != null ? +rules.markup : 20;
+    const fee = t ? +t.fee || 0 : +order.grader_fee_each || 0;
+    const gradeEach = r2(fee + markup);
+    const count = (order.cards || []).length || +order.graded_count || 0;
+    const oldGraded = +order.graded_count || 0;
+    const oldGradeEach = +order.grade_each || 0;
+    const oldFees = r2(oldGraded * oldGradeEach);
+    const newFees = r2(count * gradeEach);
+    const delta = r2(newFees - oldFees);
+    const pretaxOld = r2((+order.subtotal || 0) - (+order.repair_included || 0));
+    const taxRate = pretaxOld > 0 ? (+order.tax || 0) / pretaxOld : 0;
+    const taxDelta = r2(delta * taxRate);
+    const sp = (rules && rules.split) || {};
+    const pbgGrade = sp.pbgPerGrade != null ? +sp.pbgPerGrade : 12;
+    const rrGrade = sp.rrPerGrade != null ? +sp.rrPerGrade : 8;
+    const shareDeltaPbg = r2((count - oldGraded) * pbgGrade);
+    const shareDeltaRr = r2((count - oldGraded) * rrGrade);
+    return {
+      grader, tier,
+      grade_each: gradeEach,
+      grader_fee_each: fee,
+      graded_count: count,
+      grader_fees: r2(fee * count),
+      subtotal: r2((+order.subtotal || 0) + delta),
+      tax: r2((+order.tax || 0) + taxDelta),
+      total: r2((+order.total || 0) + delta + taxDelta),
+      pbg_share: r2((+order.pbg_share || 0) + shareDeltaPbg),
+      rr_share: r2((+order.rr_share || 0) + shareDeltaRr),
+      intake_path: "evaluate"
+    };
   }
 
   /* ---------- helpers ---------- */
@@ -181,9 +306,11 @@
       contact_pref: s.customer.contact, customer_notes: s.customer.notes || null,
       grader: s.grader, tier: s.tier || null, grade_each: t.gradeEach || 0, grader_fee_each: t.fee || 0,
       graded_count: t.gradedCards || 0, eval_count: t.evalCount || 0, prep_count: t.prepCount || 0, gem_count: t.gemCount || 0, gem_fees: round(t.gems), mag_count: t.magCount || 0, mag_fees: round(t.mags),
+      market_eval_count: t.marketEvalCount || 0, market_eval_fees: round(t.marketEvals),
+      intake_path: s.intakePath || s.intent || intakePathOf(s),
       grader_fees: round(t.graderFees), pbg_share: round(t.pbgShare), rr_share: round(t.rrShare),
       // Paid prep or full evaluation. A repair-only order stays false. The stage path does not read this.
-      has_prep: s.cards.some(c => c.clean || c.eval),
+      has_prep: s.cards.some(c => c.clean || c.eval || c.market_eval),
       auction_house: s.auction ? s.auction.house : null, auction_mode: s.auction ? s.auction.mode : null,
       payout_method: s.auction ? s.auction.payout : null, payout_details: s.auction ? (s.auction.payoutDetails || null) : null, rr_code: s.rrCode || null, if_low_grade: s.cards.some(c => c.eval) ? s.ifLowGrade : null,
       subtotal: round(t.subtotal), tax: round(t.tax), total: round(t.total),
@@ -195,7 +322,7 @@
   }
   function cardRowFromSub(c, i){
     return { position: i+1, category: c.category, name: c.name, year: c.year || null, set_name: c.set || null, card_number: c.number || null,
-      variant: c.variant || null, declared_value: +c.value || 0, clean: !!c.clean, eval: !!c.eval, repair: !!c.repair, gem: !!c.gem, gem_fee: +c.gemFee || 0, mag_case: !!c.mag,
+      variant: c.variant || null, declared_value: +c.value || 0, clean: !!c.clean, eval: !!c.eval, repair: !!c.repair, market_eval: !!c.market_eval, crack_out: !!c.crackOut, gem: !!c.gem, gem_fee: +c.gemFee || 0, mag_case: !!c.mag,
       grade: c.slabGrade || null, cert_number: c.cert || null,
       repair_note: c.repair ? [(({ base: "Base repair", major: "Major repair", unsure: "Repair, needs a look" })[c.repairType] || c.repairType || "Repair") + (c.repairPrice ? ` (est. $${(+c.repairPrice).toFixed(2)} with PBG ${c.repairOff || 10}% off the $${(+c.repairList).toFixed(2)} total${c.repairSurcharge ? `, incl. $${(+c.repairSurcharge).toFixed(2)} value surcharge` : ""})` : c.repairCustom ? " (custom quote: card value over the surcharge table)" : ""), c.repairNote].filter(Boolean).join(": ") : null,
       repair_estimate: c.repair && c.repairPrice != null && c.repairPrice !== "" ? round(c.repairPrice) : null };
@@ -274,7 +401,7 @@
       let id = existing && existing.id;
       if(!id){
         let row = order, data, error;
-        for(let attempt = 0; attempt < 3 && !data; attempt++){
+        for(let attempt = 0; attempt < 6 && !data; attempt++){
           ({ data, error } = await sb.from("orders").insert(row).select("id").single());
           if(!error) break;
           const msg = error.message || "";
@@ -293,6 +420,11 @@
             row = rest;
             continue;
           }
+          if(/intake_path|market_eval_count|market_eval_fees/.test(msg)){
+            const { intake_path, market_eval_count, market_eval_fees, ...rest } = row;
+            row = rest;
+            continue;
+          }
           break;
         }
         if(error) throw new Error("Saving the order failed: " + error.message); id = data.id;
@@ -303,15 +435,30 @@
         cardRows = cardRows.map(({ repair_estimate, ...c }) => c);
         ({ error: ce } = await sb.from("cards").upsert(cardRows, { onConflict: "order_id,position" }));
       }
+      if(ce && /market_eval|crack_out/.test(ce.message || "")){
+        cardRows = cardRows.map(({ market_eval, crack_out, ...c }) => c);
+        ({ error: ce } = await sb.from("cards").upsert(cardRows, { onConflict: "order_id,position" }));
+      }
       if(ce) throw new Error("Saving the cards failed: " + ce.message);
       return { id };
     },
     async listOrders(){
-      const { data, error } = await sb.from("orders")
-        .select("id,ticket,public_token,customer_first,customer_last,phone,email,grader,tier,has_prep,current_stage,created_at,updated_at,total,payment_when,grader_order_no,ready_at,final_notice_at,pickup_deadline,abandoned_at,auction_house,auction_mode,rr_code,cards(count)")
+      let { data, error } = await sb.from("orders")
+        .select("id,ticket,public_token,customer_first,customer_last,phone,email,grader,tier,has_prep,current_stage,created_at,updated_at,total,payment_when,grader_order_no,ready_at,final_notice_at,pickup_deadline,abandoned_at,auction_house,auction_mode,rr_code,intake_path,cards(clean,eval,repair,market_eval)")
         .order("created_at", { ascending: false }).limit(1000);
+      if(error && /intake_path|market_eval/.test(error.message || "")){
+        ({ data, error } = await sb.from("orders")
+          .select("id,ticket,public_token,customer_first,customer_last,phone,email,grader,tier,has_prep,current_stage,created_at,updated_at,total,payment_when,grader_order_no,ready_at,final_notice_at,pickup_deadline,abandoned_at,auction_house,auction_mode,rr_code,cards(clean,eval,repair)")
+          .order("created_at", { ascending: false }).limit(1000));
+      }
       if(error) throw error;
-      return data.map(o => ({ ...o, card_count: o.cards && o.cards[0] ? o.cards[0].count : 0 }));
+      return data.map(o => {
+        const cards = Array.isArray(o.cards) ? o.cards : [];
+        const repair_only = isRepairOnly({ ...o, cards });
+        const evaluate_choose = isEvaluateChoose({ ...o, cards });
+        const { cards: _cards, ...rest } = o;
+        return { ...rest, card_count: cards.length, repair_only, evaluate_choose, intake_path: o.intake_path || intakePathOf({ ...o, cards }) };
+      });
     },
     async auctionOrders(){
       const { data, error } = await sb.from("orders")
@@ -341,6 +488,15 @@
       if(o.signature_path) await sb.storage.from("signatures").remove([o.signature_path]).catch(() => {});
     },
     async updateOrder(id, patch){ const { error } = await sb.from("orders").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id); if(error) throw new Error(error.message); },
+    async assignGrader(id, grader, tier){
+      const st = await live.currentStaff();
+      if(!st || !["owner","staff"].includes(st.role)) throw new Error("Only PBG staff can assign a grading company.");
+      const order = await live.getOrder(id);
+      const pricing = await live.getPricing();
+      const patch = assignGraderPatch(order, grader, tier, pricing && pricing.rules, pricing && pricing.graders);
+      await live.updateOrder(id, patch);
+      return patch;
+    },
     async updateCard(id, patch){ const { error } = await sb.from("cards").update(patch).eq("id", id); if(error) throw new Error(error.message); },
     async getStatus(token){
       if(!/^[0-9a-f-]{36}$/i.test(token)) return null;
@@ -419,7 +575,7 @@
   };
 
   /* =================== DEMO (sample data in this browser) =================== */
-  const DKEY = "pbg.demo.v18";
+  const DKEY = "pbg.demo.v19";
   // Demo only. The live code is a hash in Supabase, set by Scott. This string does nothing once Supabase is connected.
   const DEMO_REPAIR_CODE = "demo-repairs";
   const ph = (bg, fg, label) => "data:image/svg+xml;utf8," + encodeURIComponent(
@@ -465,28 +621,39 @@
       mk({ ticket: "PBG-261101-F2X", customer_first: "Chris", customer_last: "Vega", phone: "713-555-0133", contact_pref: "Text", grader: "PSA", tier: "Value", grade_each: 25, has_prep: true, total: 54, payment_when: "dropoff", created_at: d(8), received_by: "Alex",
           auction_house: "Fanatics Collect", auction_mode: "after_grading", payout_method: "Wire transfer", payout_details: "Chris Vega" },
         [{ category: "Pokémon", name: "Charizard ex", year: "2023", set_name: "Obsidian Flames", card_number: "223", variant: "Special Illustration Rare", declared_value: 300, clean: true, front_path: ph("#B3121A","#F5C518","Charizard ex") }],
-        [["checked_in", d(8)], ["at_partner", d(7)], ["prep_done", d(4)], ["shipped_to_grader", d(3)]])
+        [["checked_in", d(8)], ["at_partner", d(7)], ["prep_done", d(4)], ["shipped_to_grader", d(3)]]),
+      mk({ ticket: "PBG-261210-E4C", customer_first: "Nina", customer_last: "Patel", phone: "832-555-0166", contact_pref: "Text", email: "nina@example.com", grader: "None", tier: null, grade_each: 0, has_prep: true, intake_path: "evaluate", total: 74, payment_when: "dropoff", created_at: d(1), received_by: "Jordan", rr_code: "RR-3104" },
+        [{ category: "Pokémon", name: "Umbreon VMAX", year: "2021", set_name: "Evolving Skies", card_number: "215", variant: "Alt Art", declared_value: 900, eval: true, market_eval: true, eval_result: "Recommend CGC Standard after the market check.", front_path: ph("#1F2A44","#F3D27A","Umbreon VMAX") },
+         { category: "Sports", name: "Shohei Ohtani", year: "2018", set_name: "Topps Chrome", card_number: "150", variant: "Rookie", declared_value: 400, eval: true, market_eval: true, front_path: ph("#0B3D91","#E31B23","Ohtani RC") }],
+        [["checked_in", d(1)], ["at_partner", d(0.6)]]),
+      mk({ ticket: "PBG-261211-R8M", customer_first: "Elena", customer_last: "Ruiz", phone: "281-555-0144", contact_pref: "Call", grader: "None", tier: null, grade_each: 0, has_prep: false, intake_path: "repair", total: 63, payment_when: "dropoff", created_at: d(2), received_by: "Alex", rr_code: "RR-3105", repair_included: 63 },
+        [{ category: "Pokémon", name: "Lugia", year: "2000", set_name: "Neo Genesis", card_number: "9", declared_value: 100, repair: true, repair_estimate: 31.5, repair_note: "Base repair (est. $31.50 with PBG 10% off)", front_path: ph("#5B7DB1","#E8E8E8","Lugia") },
+         { category: "Pokémon", name: "Typhlosion", year: "2000", set_name: "Neo Genesis", card_number: "17", declared_value: 200, repair: true, repair_estimate: 31.5, repair_note: "Base repair (est. $31.50 with PBG 10% off)", front_path: ph("#D35400","#2C3E50","Typhlosion") }],
+        [["checked_in", d(2)]])
     ];
   }
   // demo orders: price them with the current rules (fee + $20 split PBG $12 / RR $8; full eval $17, PBG $2; prep $7, PBG $2)
   const DEMO_FEES = { PSA: { Value: 39.99, Standard: 59.99, Priority: 79.99 }, CGC: { Economy: 20, Standard: 55 }, BGS: { Express: 79.95 }, TAG: { Base: 39.95, Standard: 59.95 } };
   function priceDemo(o){
     const fee = (DEMO_FEES[o.grader] || {})[o.tier] || 0, g = o.grader === "None" ? 0 : o.cards.length;
-    const ev = o.cards.filter(c => c.eval).length, pr = o.cards.filter(c => c.clean).length, r2 = n => Math.round(n * 100) / 100;
+    const ev = o.cards.filter(c => c.eval).length, pr = o.cards.filter(c => c.clean).length, mv = o.cards.filter(c => c.market_eval).length, r2 = n => Math.round(n * 100) / 100;
     // Gem is not priced from the raw declared value. Staff enter graded_value later.
     o.cards.forEach(c => { c.gem_fee = 0; c.gem = false; c.graded_value = null; });
     const repairs = orderRepairAmount(o.cards).amt;
+    const split = evaluateChooseSplit();
     Object.assign(o, { grader_fee_each: fee, grade_each: g ? r2(fee + 20) : 0, graded_count: g, eval_count: ev, prep_count: pr, gem_count: 0, gem_fees: 0, grader_fees: r2(fee * g),
-      pbg_share: r2(g * 12 + ev * 2 + pr * 2), rr_share: r2(g * 8 + ev * 15 + pr * 5),
-      repair_included: repairs, total: r2((g ? (fee + 20) * g : 0) + ev * 17 + pr * 7 + repairs), tax: 0 });
+      market_eval_count: mv, market_eval_fees: r2(mv * split.marketEvalPrice),
+      intake_path: o.intake_path || intakePathOf(o),
+      pbg_share: r2(g * 12 + ev * 2 + pr * 2 + mv * split.pbgPerMarketEval), rr_share: r2(g * 8 + ev * 15 + pr * 5 + mv * (split.marketEvalPrice - split.pbgPerMarketEval)),
+      repair_included: repairs, total: r2((g ? (fee + 20) * g : 0) + ev * 17 + mv * split.marketEvalPrice + pr * 7 + repairs), tax: 0 });
     return o;
   }
   function dload(){ try{ const v = JSON.parse(localStorage.getItem(DKEY)); if(v) return v; }catch(e){}
     const orders = seed().map(priceDemo);
     const marcus = orders.find(o => o.ticket === "PBG-261021-K7Q");
-    const s = { orders, repairPayouts: marcus ? [{ id: "demo-rp-1", paid_on: String(marcus.repair_paid_at).slice(0, 10), amount: 54, note: "Zelle, first repair batch", created_by: "Scott", created_at: marcus.repair_paid_at }] : [], staff: null, pricing: { rules: { markup: 20, evalPrice: 17, prepPrice: 7,
+    const s = { orders, repairPayouts: marcus ? [{ id: "demo-rp-1", paid_on: String(marcus.repair_paid_at).slice(0, 10), amount: 54, note: "Zelle, first repair batch", created_by: "Scott", created_at: marcus.repair_paid_at }] : [], staff: null, pricing: { rules: { markup: 20, evalPrice: 17, marketEvalPrice: 20, prepPrice: 7,
       magPrice: 15,
-      split: { pbgPerGrade: 12, rrPerGrade: 8, pbgPerEval: 2, pbgPerPrep: 2, pbgGemPct: 70, pbgMagPct: 100 }, pricesChecked: "Nov 9, 2026" }, graders: null, updated_at: null, updated_by: null } };
+      split: { pbgPerGrade: 12, rrPerGrade: 8, pbgPerEval: 2, pbgPerPrep: 2, pbgPerMarketEval: 10, pbgGemPct: 70, pbgMagPct: 100 }, pricesChecked: "Nov 9, 2026" }, graders: null, updated_at: null, updated_by: null } };
     dsave(s); return s; }
   function dsave(s){ try{ localStorage.setItem(DKEY, JSON.stringify(s)); }catch(e){ demoMem = s; } }
   let demoMem = null; const dget = () => demoMem || dload();
@@ -542,7 +709,7 @@
         stage_events: [{ id: uuid(), stage: "checked_in", note: "Cards accepted at PBG by " + s.staff, created_at: s.createdAt, visible_to_customer: true, created_by_name: (st.staff && st.staff.name) || "iPad" }] };
       st.orders.unshift(o); dsave(st); return { id: o.id };
     },
-    async listOrders(){ const st = dget(); if(!st.staff) return []; return clone(st.orders.map(o => ({ ...o, card_count: o.cards.length }))); },
+    async listOrders(){ const st = dget(); if(!st.staff) return []; return clone(st.orders.map(o => ({ ...o, card_count: o.cards.length, repair_only: isRepairOnly(o), evaluate_choose: isEvaluateChoose(o), intake_path: o.intake_path || intakePathOf(o) }))); },
     async auctionOrders(){ const st = dget(); if(!st.staff || !["owner","staff"].includes(st.staff.role)) throw new Error("Only PBG staff can see auctions"); return clone(st.orders.filter(o => o.auction_house)); },
     async getOrder(id){ const o = dget().orders.find(x => x.id === id); if(!o) throw new Error("Order not found"); return clone(o); },
     async deleteOrder(id){ const st = dget(); if(!st.staff || st.staff.role !== "owner") throw new Error("Only an owner can delete orders"); st.orders = st.orders.filter(x => x.id !== id); dsave(st); },
@@ -558,11 +725,26 @@
       dsave(st);
     },
     async updateOrder(id, patch){ const st = dget(), o = st.orders.find(x => x.id === id); Object.assign(o, patch, { updated_at: new Date().toISOString() }); dsave(st); },
+    async assignGrader(id, grader, tier){
+      const st = dget();
+      if(!st.staff || !["owner","staff"].includes(st.staff.role)) throw new Error("Only PBG staff can assign a grading company.");
+      const o = st.orders.find(x => x.id === id); if(!o) throw new Error("Order not found");
+      const pricing = st.pricing || {};
+      const graders = (pricing.graders && pricing.graders.length) ? pricing.graders : [
+        { name: "PSA", tiers: [{ name: "Value", fee: 39.99 }, { name: "Standard", fee: 59.99 }, { name: "Priority", fee: 79.99 }] },
+        { name: "CGC", tiers: [{ name: "Economy", fee: 20 }, { name: "Standard", fee: 55 }] },
+        { name: "BGS", tiers: [{ name: "Express", fee: 79.95 }] },
+        { name: "TAG", tiers: [{ name: "Base", fee: 39.95 }, { name: "Standard", fee: 59.95 }] }
+      ];
+      const patch = assignGraderPatch(o, grader, tier, pricing.rules, graders);
+      Object.assign(o, patch, { updated_at: new Date().toISOString() }); dsave(st); return patch;
+    },
     async updateCard(id, patch){ const st = dget(); for(const o of st.orders){ const c = o.cards.find(x => x.id === id); if(c){ Object.assign(c, patch); dsave(st); return; } } },
     async getStatus(token){
       const o = dget().orders.find(x => x.public_token === token); if(!o) return null;
       return { ticket: o.ticket, first_name: o.customer_first, created_at: o.created_at, grader: o.grader, tier: o.tier, has_prep: o.has_prep, current_stage: o.current_stage,
-        total: o.total, repair_included: o.repair_included, payment_when: o.payment_when, return_tracking: o.return_tracking, auction_house: o.auction_house || null, auction_mode: o.auction_mode || null, cards: clone(o.cards),
+        total: o.total, repair_included: o.repair_included, payment_when: o.payment_when, return_tracking: o.return_tracking, auction_house: o.auction_house || null, auction_mode: o.auction_mode || null,
+        intake_path: o.intake_path || intakePathOf(o), market_eval_count: o.market_eval_count || 0, cards: clone(o.cards),
         events: o.stage_events.filter(e => e.visible_to_customer).map(e => ({ stage: e.stage, note: e.note, at: e.created_at })) };
     },
     photoUrl(path){ return path || null; },
@@ -618,8 +800,8 @@
       const st = dget(); if(!st.staff || !["owner","partner"].includes(st.staff.role)) throw new Error("Only owners and the partner can see payouts");
       const a = new Date(from + "T00:00:00"), b = new Date(to + "T23:59:59");
       return st.orders.filter(o => { const d = new Date(o.created_at); return d >= a && d <= b; }).sort((x, y) => x.created_at.localeCompare(y.created_at))
-        .map(o => ({ ticket: o.ticket, created_at: o.created_at, grader: o.grader, tier: o.tier, current_stage: o.current_stage, graded_count: o.graded_count || 0,
-          eval_count: o.eval_count || 0, prep_count: o.prep_count || 0, gem_count: o.gem_count || 0, gem_fees: o.gem_fees || 0, mag_count: o.mag_count || 0, mag_fees: o.mag_fees || 0, total: o.total, tax: o.tax || 0, grader_fees: o.grader_fees || 0, pbg_share: o.pbg_share || 0, rr_share: o.rr_share || 0, repair_paid: o.repair_paid || null, repair_paid_at: o.repair_paid_at || null, repair_owed: orderRepairAmount(o.cards).amt }));
+        .map(o => ({ ticket: o.ticket, created_at: o.created_at, grader: o.grader, tier: o.tier, auction_mode: o.auction_mode || null, intake_path: o.intake_path || intakePathOf(o), current_stage: o.current_stage, graded_count: o.graded_count || 0,
+          eval_count: o.eval_count || 0, prep_count: o.prep_count || 0, market_eval_count: o.market_eval_count || 0, gem_count: o.gem_count || 0, gem_fees: o.gem_fees || 0, mag_count: o.mag_count || 0, mag_fees: o.mag_fees || 0, total: o.total, tax: o.tax || 0, grader_fees: o.grader_fees || 0, pbg_share: o.pbg_share || 0, rr_share: o.rr_share || 0, repair_paid: o.repair_paid || null, repair_paid_at: o.repair_paid_at || null, repair_owed: orderRepairAmount(o.cards).amt, repair_only: isRepairOnly(o), evaluate_choose: isEvaluateChoose(o) }));
     },
     async getSite(){ return clone(siteDemo()); },
     async saveSite(key, value){
@@ -631,7 +813,7 @@
     async linkRestoredRarity(ticket, code){ const st = dget(), o = st.orders.find(x => x.ticket === ticket); if(o){ o.rr_code = code; dsave(st); } },
     async getPricing(){ const p = dget().pricing; return p ? clone(p) : null; },
     async savePricing(rules, graders){ const st = dget(); st.pricing = { rules, graders, updated_at: new Date().toISOString(), updated_by: (st.staff && st.staff.name) || "iPad" }; dsave(st); },
-    demoTokens(){ return dget().orders.map(o => ({ ticket: o.ticket, token: o.public_token, name: o.customer_first + " " + o.customer_last, grader: o.grader })); },
+    demoTokens(){ return dget().orders.map(o => ({ ticket: o.ticket, token: o.public_token, name: o.customer_first + " " + o.customer_last, grader: o.grader, repair_only: isRepairOnly(o), evaluate_choose: isEvaluateChoose(o), auction: !!o.auction_house, intake_path: o.intake_path || intakePathOf(o) })); },
     resetDemo(){ try{ localStorage.removeItem(DKEY); }catch(e){} demoMem = null; }
   };
 
@@ -657,6 +839,7 @@
     getOrder: (...a) => impl.getOrder(...a),
     setStage: (...a) => impl.setStage(...a),
     updateOrder: (...a) => impl.updateOrder(...a),
+    assignGrader: (...a) => impl.assignGrader(...a),
     updateCard: (...a) => impl.updateCard(...a),
     getStatus: (...a) => impl.getStatus(...a),
     photoUrl: (...a) => impl.photoUrl(...a),
@@ -676,7 +859,8 @@
     demoTokens: () => impl.demoTokens ? impl.demoTokens() : [],
     resetDemo: () => impl.resetDemo && impl.resetDemo(),
     stageList, graderName, statusUrl, newToken: uuid, DEFAULT_STAGES,
-    cardRepairDue, customRepairCard, orderRepairAmount, customerTotal,
+    cardRepairDue, customRepairCard, orderRepairAmount, customerTotal, isRepairOnly, isEvaluateChoose, intakePathOf, ticketServiceLabel,
+    EVALUATE_CHOOSE, evaluateChoosePrice, evaluateChooseSplit, assignGraderPatch,
     REPAIR_CUSTOM_OVER, gemFeeFor, gemAdjustment
   };
 })();
