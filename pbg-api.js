@@ -172,6 +172,22 @@
     const rr = r2((evalPrice - pbgEval) + (market - pbgMarket));
     return { price: r2(evalPrice + market), pbg, rr, evalPrice, marketEvalPrice: market, pbgPerEval: pbgEval, pbgPerMarketEval: pbgMarket };
   }
+  const EVALUATE_FEE_NOTE = "At drop-off, PBG collects only the $37 Evaluate & Choose fee per card, plus any repair estimate if a repair is added. No grading company fee is collected up front. Grading fees are quoted and collected only after you approve the evaluation and market recommendation. If a card is not worth grading, it can be marked ready for pickup with no grading fee. The $37 evaluation fee is not refunded.";
+  function gradingFeesOn(order){
+    return r2((+order.grade_each || 0) * (+order.graded_count || 0));
+  }
+  function dropoffCollected(order){
+    if(!order) return 0;
+    if(order.dropoff_collected != null && order.dropoff_collected !== "" && isFinite(+order.dropoff_collected)) return r2(order.dropoff_collected);
+    if(order.payment_when === "pickup") return 0;
+    if(isEvaluateChoose(order)) return r2(Math.max(0, customerTotal(order) - gradingFeesOn(order) - (+order.gem_fees || 0)));
+    return customerTotal(order);
+  }
+  function remainingDue(order){
+    if(!order) return 0;
+    if(order.payment_when === "pickup") return customerTotal(order);
+    return r2(Math.max(0, customerTotal(order) - dropoffCollected(order)));
+  }
 
   function intakePathOf(order){
     if(!order) return null;
@@ -240,7 +256,10 @@
       if(restore && r.code === "at_partner"){ label = "With Restored Rarity for restoration"; customer_text = "Your cards are with our partner, Restored Rarity TCG, for repair."; }
       if(restore && r.code === "prep_done"){ label = "Restoration complete"; customer_text = "The repair is finished and your cards are back at PBG."; }
       if(evaluate && r.code === "at_partner"){ label = "With Restored Rarity for evaluation"; customer_text = "Your cards are with our partner, Restored Rarity TCG, for a full evaluation and a market recommendation."; }
-      if(evaluate && r.code === "prep_done"){ label = "Evaluation complete"; customer_text = "The evaluation is finished. PBG will confirm the recommended grading company with you."; }
+      if(evaluate && r.code === "prep_done"){ label = "Evaluation complete"; customer_text = "The evaluation is finished. PBG will confirm the recommended grading company with you. Grading fees are quoted and collected only after you approve that recommendation."; }
+      if(evaluate && r.code === "ready" && (!order.grader || order.grader === "None")){
+        customer_text = "Your cards are back at PBG and ready for pickup. This ticket was not sent for grading, so there is no grading fee. The $37 Evaluate & Choose fee is not refunded. Bring your ticket number and a photo ID.";
+      }
       return { ...r, label, customer_text,
         phase: r.grader === "*pre" || r.grader === "*post" ? "shop" : r.grader === "*partner" ? "partner" : r.grader === "*ship" ? "ship" : r.grader === "*auction" ? "auction" : "grader" };
     });
@@ -248,7 +267,7 @@
 
   // After Evaluate & choose, staff assign the recommended grading company.
   // Grading fees were not collected at drop-off; they are added to the ticket then.
-  function assignGraderPatch(order, grader, tier, rules, graders){
+  function assignGraderPatch(order, grader, tier, rules, graders, gradeEachOverride){
     if(!order) throw new Error("Order not found");
     if(!isEvaluateChoose(order) && order.intake_path !== "evaluate") throw new Error("Only an Evaluate & choose order can have a grading company assigned later.");
     if(!grader || grader === "None") throw new Error("Pick a grading company.");
@@ -259,7 +278,9 @@
     if(list.length && !t) throw new Error("That service level is not on this grading company.");
     const markup = rules && rules.markup != null ? +rules.markup : 20;
     const fee = t ? +t.fee || 0 : +order.grader_fee_each || 0;
-    const gradeEach = r2(fee + markup);
+    const lookedUp = r2(fee + markup);
+    const gradeEach = gradeEachOverride != null && gradeEachOverride !== "" && isFinite(+gradeEachOverride) ? r2(gradeEachOverride) : lookedUp;
+    if(!(gradeEach > 0)) throw new Error("Enter a grading fee greater than zero.");
     const count = (order.cards || []).length || +order.graded_count || 0;
     const oldGraded = +order.graded_count || 0;
     const oldGradeEach = +order.grade_each || 0;
@@ -285,7 +306,8 @@
       total: r2((+order.total || 0) + delta + taxDelta),
       pbg_share: r2((+order.pbg_share || 0) + shareDeltaPbg),
       rr_share: r2((+order.rr_share || 0) + shareDeltaRr),
-      intake_path: "evaluate"
+      intake_path: "evaluate",
+      dropoff_collected: dropoffCollected(order)
     };
   }
 
@@ -315,6 +337,7 @@
       payout_method: s.auction ? s.auction.payout : null, payout_details: s.auction ? (s.auction.payoutDetails || null) : null, rr_code: s.rrCode || null, if_low_grade: s.cards.some(c => c.eval) ? s.ifLowGrade : null,
       subtotal: round(t.subtotal), tax: round(t.tax), total: round(t.total),
       repair_included: round(t.repairTotal),
+      dropoff_collected: s.payment && s.payment.when === "dropoff" ? round(t.total) : 0,
       payment_when: s.payment.when, payment_method: s.payment.method,
       signed_name: s.signedName, received_by: s.staff, pickup_policy_ack: !!s.agreedPickup,
       ownership_ack: !!s.agreedOwn, terms_version: s.termsVersion || null, terms_text: s.termsText || null, signed_at: s.signedAt || null
@@ -420,8 +443,8 @@
             row = rest;
             continue;
           }
-          if(/intake_path|market_eval_count|market_eval_fees/.test(msg)){
-            const { intake_path, market_eval_count, market_eval_fees, ...rest } = row;
+          if(/intake_path|market_eval_count|market_eval_fees|dropoff_collected/.test(msg)){
+            const { intake_path, market_eval_count, market_eval_fees, dropoff_collected, ...rest } = row;
             row = rest;
             continue;
           }
@@ -488,14 +511,22 @@
       if(o.signature_path) await sb.storage.from("signatures").remove([o.signature_path]).catch(() => {});
     },
     async updateOrder(id, patch){ const { error } = await sb.from("orders").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id); if(error) throw new Error(error.message); },
-    async assignGrader(id, grader, tier){
+    async assignGrader(id, grader, tier, gradeEach){
       const st = await live.currentStaff();
       if(!st || !["owner","staff"].includes(st.role)) throw new Error("Only PBG staff can assign a grading company.");
       const order = await live.getOrder(id);
       const pricing = await live.getPricing();
-      const patch = assignGraderPatch(order, grader, tier, pricing && pricing.rules, pricing && pricing.graders);
+      const patch = assignGraderPatch(order, grader, tier, pricing && pricing.rules, pricing && pricing.graders, gradeEach);
       await live.updateOrder(id, patch);
       return patch;
+    },
+    async markEvaluateReady(id){
+      const st = await live.currentStaff();
+      if(!st || !["owner","staff"].includes(st.role)) throw new Error("Only PBG staff can mark an Evaluate & Choose ticket ready for pickup.");
+      const order = await live.getOrder(id);
+      if(!isEvaluateChoose(order)) throw new Error("Only an Evaluate & Choose ticket can use this pickup path.");
+      if(order.grader && order.grader !== "None") throw new Error("A grading company is already assigned. Ship that ticket, or clear the assignment first.");
+      await live.setStage(id, "ready", "Not worth grading. Ready for pickup. No grading fee. The $37 Evaluate & Choose fee is not refunded.", true);
     },
     async updateCard(id, patch){ const { error } = await sb.from("cards").update(patch).eq("id", id); if(error) throw new Error(error.message); },
     async getStatus(token){
@@ -645,7 +676,8 @@
       market_eval_count: mv, market_eval_fees: r2(mv * split.marketEvalPrice),
       intake_path: o.intake_path || intakePathOf(o),
       pbg_share: r2(g * 12 + ev * 2 + pr * 2 + mv * split.pbgPerMarketEval), rr_share: r2(g * 8 + ev * 15 + pr * 5 + mv * (split.marketEvalPrice - split.pbgPerMarketEval)),
-      repair_included: repairs, total: r2((g ? (fee + 20) * g : 0) + ev * 17 + mv * split.marketEvalPrice + pr * 7 + repairs), tax: 0 });
+      repair_included: repairs, total: r2((g ? (fee + 20) * g : 0) + ev * 17 + mv * split.marketEvalPrice + pr * 7 + repairs), tax: 0,
+      dropoff_collected: o.payment_when === "pickup" ? 0 : r2((g ? (fee + 20) * g : 0) + ev * 17 + mv * split.marketEvalPrice + pr * 7 + repairs) });
     return o;
   }
   function dload(){ try{ const v = JSON.parse(localStorage.getItem(DKEY)); if(v) return v; }catch(e){}
@@ -725,7 +757,7 @@
       dsave(st);
     },
     async updateOrder(id, patch){ const st = dget(), o = st.orders.find(x => x.id === id); Object.assign(o, patch, { updated_at: new Date().toISOString() }); dsave(st); },
-    async assignGrader(id, grader, tier){
+    async assignGrader(id, grader, tier, gradeEach){
       const st = dget();
       if(!st.staff || !["owner","staff"].includes(st.staff.role)) throw new Error("Only PBG staff can assign a grading company.");
       const o = st.orders.find(x => x.id === id); if(!o) throw new Error("Order not found");
@@ -734,17 +766,26 @@
         { name: "PSA", tiers: [{ name: "Value", fee: 39.99 }, { name: "Standard", fee: 59.99 }, { name: "Priority", fee: 79.99 }] },
         { name: "CGC", tiers: [{ name: "Economy", fee: 20 }, { name: "Standard", fee: 55 }] },
         { name: "BGS", tiers: [{ name: "Express", fee: 79.95 }] },
+        { name: "SGC", tiers: [{ name: "Standard", fee: 30 }] },
         { name: "TAG", tiers: [{ name: "Base", fee: 39.95 }, { name: "Standard", fee: 59.95 }] }
       ];
-      const patch = assignGraderPatch(o, grader, tier, pricing.rules, graders);
+      const patch = assignGraderPatch(o, grader, tier, pricing.rules, graders, gradeEach);
       Object.assign(o, patch, { updated_at: new Date().toISOString() }); dsave(st); return patch;
+    },
+    async markEvaluateReady(id){
+      const st = dget();
+      if(!st.staff || !["owner","staff"].includes(st.staff.role)) throw new Error("Only PBG staff can mark an Evaluate & Choose ticket ready for pickup.");
+      const o = st.orders.find(x => x.id === id); if(!o) throw new Error("Order not found");
+      if(!isEvaluateChoose(o)) throw new Error("Only an Evaluate & Choose ticket can use this pickup path.");
+      if(o.grader && o.grader !== "None") throw new Error("A grading company is already assigned. Ship that ticket, or clear the assignment first.");
+      await demo.setStage(id, "ready", "Not worth grading. Ready for pickup. No grading fee. The $37 Evaluate & Choose fee is not refunded.", true);
     },
     async updateCard(id, patch){ const st = dget(); for(const o of st.orders){ const c = o.cards.find(x => x.id === id); if(c){ Object.assign(c, patch); dsave(st); return; } } },
     async getStatus(token){
       const o = dget().orders.find(x => x.public_token === token); if(!o) return null;
       return { ticket: o.ticket, first_name: o.customer_first, created_at: o.created_at, grader: o.grader, tier: o.tier, has_prep: o.has_prep, current_stage: o.current_stage,
         total: o.total, repair_included: o.repair_included, payment_when: o.payment_when, return_tracking: o.return_tracking, auction_house: o.auction_house || null, auction_mode: o.auction_mode || null,
-        intake_path: o.intake_path || intakePathOf(o), market_eval_count: o.market_eval_count || 0, cards: clone(o.cards),
+        intake_path: o.intake_path || intakePathOf(o), market_eval_count: o.market_eval_count || 0, dropoff_collected: o.dropoff_collected, cards: clone(o.cards),
         events: o.stage_events.filter(e => e.visible_to_customer).map(e => ({ stage: e.stage, note: e.note, at: e.created_at })) };
     },
     photoUrl(path){ return path || null; },
@@ -840,6 +881,7 @@
     setStage: (...a) => impl.setStage(...a),
     updateOrder: (...a) => impl.updateOrder(...a),
     assignGrader: (...a) => impl.assignGrader(...a),
+    markEvaluateReady: (...a) => impl.markEvaluateReady(...a),
     updateCard: (...a) => impl.updateCard(...a),
     getStatus: (...a) => impl.getStatus(...a),
     photoUrl: (...a) => impl.photoUrl(...a),
@@ -860,7 +902,8 @@
     resetDemo: () => impl.resetDemo && impl.resetDemo(),
     stageList, graderName, statusUrl, newToken: uuid, DEFAULT_STAGES,
     cardRepairDue, customRepairCard, orderRepairAmount, customerTotal, isRepairOnly, isEvaluateChoose, intakePathOf, ticketServiceLabel,
-    EVALUATE_CHOOSE, evaluateChoosePrice, evaluateChooseSplit, assignGraderPatch,
+    EVALUATE_CHOOSE, EVALUATE_FEE_NOTE, evaluateChoosePrice, evaluateChooseSplit, assignGraderPatch,
+    dropoffCollected, remainingDue, gradingFeesOn,
     REPAIR_CUSTOM_OVER, gemFeeFor, gemAdjustment
   };
 })();

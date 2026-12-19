@@ -12,6 +12,7 @@
 alter table public.orders add column if not exists intake_path text;
 alter table public.orders add column if not exists market_eval_count int default 0;
 alter table public.orders add column if not exists market_eval_fees numeric(10,2) default 0;
+alter table public.orders add column if not exists dropoff_collected numeric(10,2);
 
 comment on column public.orders.intake_path is
   'Intake path: repair, grade, evaluate, or auction. Evaluate starts with grader None until staff assign a company.';
@@ -19,6 +20,8 @@ comment on column public.orders.market_eval_count is
   'Cards sold Evaluate & choose market evaluation ($20 of the $37 path).';
 comment on column public.orders.market_eval_fees is
   'Market evaluation dollars on an Evaluate & choose ticket.';
+comment on column public.orders.dropoff_collected is
+  'Amount collected at drop-off. On Evaluate & choose this is the $37 fee plus any repair estimate, never a grading company fee.';
 
 alter table public.cards add column if not exists market_eval boolean not null default false;
 alter table public.cards add column if not exists crack_out boolean not null default false;
@@ -72,7 +75,7 @@ returns json language sql stable security definer set search_path = public as $$
     'total', o.total, 'payment_when', o.payment_when, 'return_tracking', o.return_tracking,
     'auction_house', o.auction_house, 'auction_mode', o.auction_mode, 'terms_version', o.terms_version,
     'repair_included', o.repair_included,
-    'intake_path', o.intake_path, 'market_eval_count', o.market_eval_count,
+    'intake_path', o.intake_path, 'market_eval_count', o.market_eval_count, 'dropoff_collected', o.dropoff_collected,
     'cards', coalesce((select json_agg(json_build_object(
         'position', c.position, 'name', c.name, 'year', c.year, 'set_name', c.set_name, 'card_number', c.card_number,
         'variant', c.variant, 'category', c.category, 'clean', c.clean, 'eval', c.eval, 'repair', c.repair, 'gem', c.gem, 'gem_fee', c.gem_fee,

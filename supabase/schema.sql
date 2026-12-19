@@ -185,6 +185,7 @@ alter table public.orders add column if not exists repair_included numeric(10,2)
 alter table public.orders add column if not exists intake_path text;
 alter table public.orders add column if not exists market_eval_count int default 0;
 alter table public.orders add column if not exists market_eval_fees numeric(10,2) default 0;
+alter table public.orders add column if not exists dropoff_collected numeric(10,2);
 create index if not exists orders_stage_idx on public.orders (current_stage);
 create index if not exists orders_created_idx on public.orders (created_at desc);
 
@@ -293,7 +294,7 @@ returns json language sql stable security definer set search_path = public as $$
     'total', o.total, 'payment_when', o.payment_when, 'return_tracking', o.return_tracking,
     'auction_house', o.auction_house, 'auction_mode', o.auction_mode, 'terms_version', o.terms_version,
     'repair_included', o.repair_included,
-    'intake_path', o.intake_path, 'market_eval_count', o.market_eval_count,
+    'intake_path', o.intake_path, 'market_eval_count', o.market_eval_count, 'dropoff_collected', o.dropoff_collected,
     'cards', coalesce((select json_agg(json_build_object(
         'position', c.position, 'name', c.name, 'year', c.year, 'set_name', c.set_name, 'card_number', c.card_number,
         'variant', c.variant, 'category', c.category, 'clean', c.clean, 'eval', c.eval, 'repair', c.repair, 'gem', c.gem, 'gem_fee', c.gem_fee,

@@ -92,7 +92,15 @@ assert.strictEqual(assigned.graded_count, 2);
 assert.strictEqual(assigned.total, 224);
 assert.strictEqual(assigned.pbg_share, 48);
 assert.strictEqual(assigned.rr_share, 66);
+assert.strictEqual(assigned.dropoff_collected, 74);
+assert.strictEqual(PBG.remainingDue({ ...evaluate, ...assigned, payment_when: "dropoff", cards: evaluate.cards }), 150);
 assert.ok(PBG.stageList({ ...evaluate, grader: "CGC", tier: "Standard" }).some(s => s.code === "shipped_to_grader"));
+assert.ok(PBG.EVALUATE_FEE_NOTE.includes("No grading company fee is collected up front"));
+assert.ok(PBG.EVALUATE_FEE_NOTE.includes("not refunded"));
+const noGradeReady = { ...evaluate, current_stage: "ready", payment_when: "dropoff", total: 74, dropoff_collected: 74 };
+assert.ok(!PBG.stageList(noGradeReady).some(s => s.code === "shipped_to_grader"));
+assert.ok(PBG.stageList(noGradeReady).find(s => s.code === "ready").customer_text.includes("no grading fee"));
+assert.strictEqual(PBG.remainingDue(noGradeReady), 0);
 
 const intake = fs.readFileSync(path.join(root, "intake/index.html"), "utf8");
 assert.ok(intake.includes("Repairs only"));
@@ -101,24 +109,32 @@ assert.ok(intake.includes("Evaluate &amp; choose the best option for me"));
 assert.ok(intake.includes("Auction only"));
 assert.ok(intake.includes("(based on natural wear, excluding any damage)"));
 assert.ok(intake.includes("Repair and then grade"));
+assert.ok(intake.includes("No grading company fee is collected"));
+assert.ok(intake.includes("EVALUATE_FEE_NOTE"));
 assert.ok(!intake.includes("[to confirm]"));
 assert.ok(!intake.includes("10Point"));
-assert.ok(fs.readFileSync(path.join(root, "intake/sw.js"), "utf8").includes('pbg-intake-v31'));
+assert.ok(fs.readFileSync(path.join(root, "intake/sw.js"), "utf8").includes('pbg-intake-v32'));
 
 const staff = fs.readFileSync(path.join(root, "staff/index.html"), "utf8");
-assert.ok(staff.includes("Assign grading company"));
+assert.ok(staff.includes("Assign and add grading fee"));
 assert.ok(staff.includes("PBG.assignGrader"));
+assert.ok(staff.includes("Not worth grading: mark ready for pickup"));
+assert.ok(staff.includes("Remaining balance due"));
 assert.ok(!staff.includes("[to confirm]"));
 
 const notify = fs.readFileSync(path.join(root, "supabase/functions/pbg-notify/index.ts"), "utf8");
 assert.ok(notify.includes("evaluate & choose"));
 assert.ok(notify.includes("repairs only"));
+assert.ok(notify.includes("No grading company fee was collected up front"));
+assert.ok(notify.includes("not refunded"));
 assert.ok(!notify.includes("[to confirm]"));
 
 const migration = fs.readFileSync(path.join(root, "supabase/update-2026-12-19-intake-paths.sql"), "utf8");
 assert.ok(migration.includes("market_eval_count"));
 assert.ok(migration.includes("pbgPerMarketEval"));
 assert.ok(migration.includes("$12 PBG / $25 Restored Rarity"));
+assert.ok(migration.includes("dropoff_collected"));
+assert.ok(fs.readFileSync(path.join(root, "status.html"), "utf8").includes("EVALUATE_FEE_NOTE"));
 
 (async () => {
   await PBG.init();
@@ -132,6 +148,10 @@ assert.ok(migration.includes("$12 PBG / $25 Restored Rarity"));
   assert.strictEqual(full.total, 74);
   assert.strictEqual(full.pbg_share, 24);
   assert.strictEqual(full.rr_share, 50);
+  assert.strictEqual(full.graded_count, 0);
+  assert.strictEqual(+full.grade_each || 0, 0);
+  assert.strictEqual(PBG.dropoffCollected(full), 74);
+  assert.strictEqual(PBG.remainingDue(full), 0);
   assert.ok(full.cards.every(c => c.market_eval && c.eval));
   const patch = await PBG.assignGrader(nina.id, "PSA", "Value");
   assert.strictEqual(patch.grader, "PSA");
@@ -139,6 +159,9 @@ assert.ok(migration.includes("$12 PBG / $25 Restored Rarity"));
   assert.strictEqual(after.grader, "PSA");
   assert.strictEqual(after.tier, "Value");
   assert.ok(after.graded_count === 2);
+  assert.ok(after.total > 74, "grading fees are added only after assignment");
+  assert.strictEqual(PBG.dropoffCollected(after), 74);
+  assert.ok(PBG.remainingDue(after) > 0, "remaining balance is the grading fee");
   assert.ok(PBG.stageList(after).some(s => s.code === "shipped_to_grader"));
 
   const elena = orders.find(o => o.ticket === "PBG-261211-R8M");
@@ -148,7 +171,21 @@ assert.ok(migration.includes("$12 PBG / $25 Restored Rarity"));
   assert.strictEqual(PBG.customerTotal(repairFull), 63);
 
   await PBG.signOut();
+  await PBG.signIn("owner@pbg.example", "demo");
+  PBG.resetDemo();
+  await PBG.signIn("owner@pbg.example", "demo");
+  const fresh = (await PBG.listOrders()).find(o => o.ticket === "PBG-261210-E4C");
+  await PBG.markEvaluateReady(fresh.id);
+  const ready = await PBG.getOrder(fresh.id);
+  assert.strictEqual(ready.current_stage, "ready");
+  assert.strictEqual(ready.grader, "None");
+  assert.strictEqual(ready.total, 74);
+  assert.strictEqual(PBG.remainingDue(ready), 0);
+  assert.ok(ready.stage_events.some(e => /not refunded/i.test(e.note || "")));
+
+  await PBG.signOut();
   await PBG.signIn("scott@restoredrarity.example", "demo");
-  await assert.rejects(() => PBG.assignGrader(nina.id, "CGC", "Standard"), /Only PBG staff/);
+  await assert.rejects(() => PBG.assignGrader(fresh.id, "CGC", "Standard"), /Only PBG staff/);
+  await assert.rejects(() => PBG.markEvaluateReady(fresh.id), /Only PBG staff/);
   console.log("intake path tests passed");
 })().catch(err => { console.error(err); process.exit(1); });

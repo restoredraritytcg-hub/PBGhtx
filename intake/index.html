@@ -14,7 +14,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <script src="../pbg-config.js?v=20261116a"></script>
 <script src="../gem-fee.js?v=20261130a"></script>
-<script src="../pbg-api.js?v=20261219a"></script>
+<script src="../pbg-api.js?v=20261219b"></script>
 <script src="../terms.js?v=20261130a"></script>
 <script src="cardsearch.js?v=20261125b"></script>
 <script src="rr-push.js?v=20261219a"></script>
@@ -601,7 +601,7 @@ function grading(){
     <div class="choices" id="paths">
       <button class="choice" aria-pressed="${sub.intent==="repair"}" data-p="repair"><b>Repairs only</b><span>No grading. Restored Rarity repairs the cards, then they come back to you. PBG's 10% off.</span></button>
       <button class="choice" aria-pressed="${sub.intent==="grade"}" data-p="grade"><b>Submit to a grading company</b><span>You pick PSA, CGC, and the rest. Optional prep, $17 evaluation, or repair then grade.</span></button>
-      <button class="choice" aria-pressed="${sub.intent==="evaluate"}" data-p="evaluate"><b>Evaluate &amp; choose the best option for me</b><span>PBG and Restored Rarity assess the card, run a market evaluation, and recommend which grading company will optimize your profit. ${money(evaluatePrice())} per card.</span><div class="price">${money(evaluatePrice())} <small style="font-size:14px;color:var(--steel);font-weight:600">per card</small></div></button>
+      <button class="choice" aria-pressed="${sub.intent==="evaluate"}" data-p="evaluate"><b>Evaluate &amp; choose the best option for me</b><span>PBG and Restored Rarity assess the card, run a market evaluation, and recommend which grading company will optimize your profit. ${money(evaluatePrice())} per card at drop-off. No grading fee up front.</span><div class="price">${money(evaluatePrice())} <small style="font-size:14px;color:var(--steel);font-weight:600">per card</small></div></button>
       <button class="choice" aria-pressed="${sub.intent==="auction" || !!standalone}" data-p="auction"><b>Auction only</b><span>Already-graded slabs, consigned to auction through PBG.</span></button>
     </div>
     <div id="graderWrap" ${sub.intent==="grade" && !standalone ? "" : "hidden"} style="margin-top:32px">
@@ -610,7 +610,7 @@ function grading(){
       <div class="choices" id="graders">${gList.map(n => `<button class="choice" aria-pressed="${sub.grader===n && !standalone}" data-g="${esc(n)}"><b>${esc(n)}</b><span>Grade through PBG</span></button>`).join("")}</div>
     </div>
     <div id="evalWrap" ${sub.intent==="evaluate" ? "" : "hidden"} style="margin-top:24px">
-      <div class="notice">No grading company is chosen at drop-off. Restored Rarity evaluates each card and recommends the company and service level. Staff assign that company later. ${money(settings.evalPrice)} full grade eval + ${money(settings.marketEvalPrice || 20)} market evaluation = ${money(evaluatePrice())} per card.</div>
+      <div class="notice">${esc(PBG.EVALUATE_FEE_NOTE)} ${money(settings.evalPrice)} full grade eval + ${money(settings.marketEvalPrice || 20)} market evaluation = ${money(evaluatePrice())} per card.</div>
     </div>
     <div id="repairWrap" ${sub.intent==="repair" ? "" : "hidden"} style="margin-top:24px">
       <div class="notice">Repairs only, no grading. Each card goes to Restored Rarity. PBG collects the estimate at payment: Base Repair or Major Repair, plus the value surcharge up to $5,000, then 10% off. Cards over $5,000 get a custom quote.</div>
@@ -670,7 +670,8 @@ function cards(){
       <div style="display:flex;gap:8px"><button class="btn btn-line btn-sm" data-edit="${i}">Edit</button><button class="btn btn-ghost btn-sm" data-del="${i}" aria-label="Remove ${esc(c.name)}">Remove</button></div>
     </div>`; }).join("");
   $("#app").innerHTML = `<main>
-    <div class="screen-head"><h2>Add your cards</h2><p>${standalone ? `Add each graded slab going to ${esc(houseName(sub.auction.house))}.` : restorePath ? "Add each card for a Restored Rarity repair. No grading on this ticket." : evaluatePath ? `Each card is ${money(evaluatePrice())}: a full grade evaluation plus a market evaluation and grading-company recommendation.` : `Each card goes to ${esc(sub.grader)} ${esc(sub.tier)}. Add Restored Rarity prep, a ${money(settings.evalPrice)} full grade eval, or repair and then grade.`}</p></div>
+    <div class="screen-head"><h2>Add your cards</h2><p>${standalone ? `Add each graded slab going to ${esc(houseName(sub.auction.house))}.` : restorePath ? "Add each card for a Restored Rarity repair. No grading on this ticket." : evaluatePath ? `Each card is ${money(evaluatePrice())} at drop-off: a full grade evaluation plus a market evaluation and grading-company recommendation. No grading company fee is collected now. You can add a repair if the card needs one.` : `Each card goes to ${esc(sub.grader)} ${esc(sub.tier)}. Add Restored Rarity prep, a ${money(settings.evalPrice)} full grade eval, or repair and then grade.`}</p></div>
+    ${evaluatePath ? `<div class="notice" style="margin-bottom:16px">${esc(PBG.EVALUATE_FEE_NOTE)}</div>` : ""}
     ${sub.tierNote && !standalone && !noGrade ? `<div class="notice" style="margin-bottom:16px"><b>Service level updated.</b> ${esc(sub.tierNote)}</div>` : ""}
     ${sub.cards.length > 1 && !standalone && sub.intent === "grade" ? `<div class="bulk"><span>All cards:</span>
       <button class="btn btn-line btn-sm" data-bulk="clean">${sub.cards.every(c=>c.clean) ? "Remove prep" : "Add prep"}</button>
@@ -729,12 +730,12 @@ function cardEditor(idx){
         <div class="grid" style="margin-top:6px">
           <label class="toggle"><input type="checkbox" id="mag" ${c.mag?"checked":""}><div><b>Matching magnetic slab case</b><span id="magSub">A magnetic case sized for your ${esc(sub.grader)} slab, handed to you with the slab at pickup. Only with a grading submission.</span></div><span class="amt">${money(settings.magPrice)}</span></label>
         </div></div>` : ""}
-      ${evaluatePath ? `<div class="notice">This card is Evaluate &amp; choose at ${money(evaluatePrice())}: ${money(settings.evalPrice)} full grade eval plus ${money(settings.marketEvalPrice || 20)} market evaluation and recommendation. No grading company is selected yet.</div>` : ""}
-      <div ${standalone || evaluatePath ? "hidden" : ""}><span class="f" style="font-size:15px;color:var(--steel);font-weight:600">${restorePath ? "Repair by Restored Rarity" : "Optional add-ons from Restored Rarity TCG"}</span>
+      ${evaluatePath ? `<div class="notice">This card is Evaluate &amp; choose at ${money(evaluatePrice())}: ${money(settings.evalPrice)} full grade eval plus ${money(settings.marketEvalPrice || 20)} market evaluation and recommendation. Drop-off collects only that ${money(evaluatePrice())} fee, plus a repair estimate if you add a repair. No grading company fee is collected up front.</div>` : ""}
+      <div ${standalone ? "hidden" : ""}><span class="f" style="font-size:15px;color:var(--steel);font-weight:600">${restorePath ? "Repair by Restored Rarity" : evaluatePath ? "Optional repair" : "Optional add-ons from Restored Rarity TCG"}</span>
         <div class="grid" style="margin-top:6px">
-          ${restorePath ? "" : `<label class="toggle"><input type="checkbox" id="clean" ${c.clean?"checked":""}><div><b>Restored Rarity prep</b><span>Cleaning and grading prep by a restoration professional who knows each grading company's requirements.</span></div><span class="amt">${money(settings.prepPrice)}</span></label>
+          ${restorePath || evaluatePath ? "" : `<label class="toggle"><input type="checkbox" id="clean" ${c.clean?"checked":""}><div><b>Restored Rarity prep</b><span>Cleaning and grading prep by a restoration professional who knows each grading company's requirements.</span></div><span class="amt">${money(settings.prepPrice)}</span></label>
           <label class="toggle"><input type="checkbox" id="eval" ${c.eval?"checked":""}><div><b>Full grade eval <small style="color:var(--red);font-weight:800">PBG partner rate</small></b><span>A professional pre-grader checks centering, corners, edges and surface under magnification before it ships.</span></div><span class="amt">${money(settings.evalPrice)}</span></label>`}
-          <label class="toggle"><input type="checkbox" id="repair" ${c.repair || restorePath ?"checked":""} ${restorePath ? "disabled" : ""}><div><b>${restorePath ? "Repair service" : "Repair and then grade"} <small style="color:var(--red);font-weight:800">${RR.discount()}% off for PBG customers</small></b><span>${restorePath ? "Restored Rarity repairs the card. No grading on this ticket." : "Restored Rarity repairs the card before it ships to the grader."} PBG collects the estimate at payment: Restored Rarity's price plus the value surcharge, with ${RR.discount()}% off. Cards over $5,000 are a custom quote.</span></div><span class="amt">${RR.discount()}% off</span></label>
+          <label class="toggle"><input type="checkbox" id="repair" ${c.repair || restorePath ?"checked":""} ${restorePath ? "disabled" : ""}><div><b>${restorePath ? "Repair service" : evaluatePath ? "Repair before the recommendation" : "Repair and then grade"} <small style="color:var(--red);font-weight:800">${RR.discount()}% off for PBG customers</small></b><span>${restorePath ? "Restored Rarity repairs the card. No grading on this ticket." : evaluatePath ? "Optional. Restored Rarity can repair the card as part of the evaluation. The estimate is collected at drop-off with the $37 fee." : "Restored Rarity repairs the card before it ships to the grader."} PBG collects the estimate at payment: Restored Rarity's price plus the value surcharge, with ${RR.discount()}% off. Cards over $5,000 are a custom quote.</span></div><span class="amt">${RR.discount()}% off</span></label>
           <div id="rnWrap" ${c.repair || restorePath ?"":"hidden"} class="grid g2">
             <label class="f" style="grid-column:1/-1">Repair service<select class="t" id="repairType">${RR.repairs().map(r => { const sel = c.repairType === r.title || RR.REPAIR_SERVICE[c.repairType] === r.title; return `<option value="${esc(r.title)}" ${sel?"selected":""}>${esc(r.title)}: ${money(r.price)} + value surcharge</option>`; }).join("")}<option value="unsure" ${c.repairType==="unsure"?"selected":""}>Not sure, needs a look (Restored Rarity quotes it)</option></select></label>
             <label class="f" style="grid-column:1/-1">Notes on damage / what you'd like done<textarea class="t" id="repairNote" placeholder="e.g. light crease on the back, flatten the corner">${esc(c.repairNote)}</textarea></label>
@@ -775,7 +776,7 @@ function cardEditor(idx){
       c.crackOut = !!($("#crackOut", m) && $("#crackOut", m).checked);
       c.mag = !!($("#mag", m) && $("#mag", m).checked);
       if(restorePath){ c.clean = false; c.eval = false; c.repair = true; c.market_eval = false; }
-      if(evaluatePath){ c.clean = false; c.repair = false; c.mag = false; c.eval = true; c.market_eval = true; c.crackOut = false; }
+      if(evaluatePath){ c.clean = false; c.mag = false; c.eval = true; c.market_eval = true; }
       if(gradePath) c.market_eval = false;
       if(standalone){ c.slabGrade = $("#slabGrade", m).value.trim(); c.cert = $("#cert", m).value.trim(); c.clean = c.eval = c.repair = c.market_eval = false; }
       c.repairType = $("#repairType", m) ? $("#repairType", m).value : c.repairType;
@@ -832,6 +833,7 @@ function review(){
         ${t.tax ? `<div><span>Tax</span><span>${money(t.tax)}</span></div>` : ""}
         <div class="grand"><span>Total</span><span>${money(t.total)}</span></div>
       </div>
+      ${evaluatePath ? `<div class="notice" style="margin-top:16px">${esc(PBG.EVALUATE_FEE_NOTE)}</div>` : ""}
       ${over.length ? `<div class="notice" style="margin-top:16px">${over.length} card${over.length>1?"s are":" is"} declared above the ${esc(sub.tier)} limit of ${money(tier.max)}. The shop will confirm the right service level with you before submitting.</div>` : ""}
     </div>
 
@@ -998,6 +1000,7 @@ function done(){
     <p>Thanks, ${esc(c.first)}. Your ticket number is</p>
     <div class="num">${esc(sub.ticket)}</div>
     <p>${t.count} card${t.count===1?"":"s"} ${sub.auction && sub.auction.mode === "standalone" ? `checked in for auction at ${esc(houseName(sub.auction.house))}` : isRestoreSub(sub) ? "checked in for repairs only" : isEvaluateSub(sub) ? "checked in for Evaluate & choose" : sub.grader==="None" ? "checked in for prep" : `for ${esc(sub.grader)} ${esc(sub.tier)}`}.${t.total > 0 ? ` Total ${money(t.total)}${sub.payment.when==="pickup" ? ", due at pickup" : ", paid"}.` : " Nothing is due at PBG."}</p>
+    ${isEvaluateSub(sub) ? `<p class="notice" style="margin-top:12px;text-align:left">${esc(PBG.EVALUATE_FEE_NOTE)}</p>` : ""}
     ${c.email ? `<p style="margin-top:6px">A copy of this receipt, with a link to your customer portal, is on its way to <b>${esc(c.email)}</b>.</p>` : ""}
     <p style="margin-top:6px">${sub.auction ? `Your cards go to ${esc(houseName(sub.auction.house))}${sub.auction.mode === "after_grading" ? " after grading" : ""}. You get 100% of the hammer price, paid by ${esc(sub.auction.payout === "PayPal" ? "PayPal" : "wire transfer")} once the auction house pays us.` : `We'll ${c.contact==="Email" ? "email" : c.contact==="Call" ? "call" : "text"} you when your cards are ready.`}</p>
     ${hasPartnerWork(sub) ? `<p class="notice" style="margin-top:16px;text-align:left">Your ${workList} ${partnerCards === 1 ? "card is" : "cards are"} opened as a Restored Rarity order in your name, marked as coming from PBG, and tied to ticket ${esc(sub.ticket)}.${sub.cards.some(x => x.repair) ? " The repair estimate is collected at PBG. Restored Rarity confirms the work before starting, and we adjust later if their final price differs." : ""}</p>` : ""}
@@ -1040,7 +1043,7 @@ async function printReceipt(s){
     <p style="font-size:10pt">Declared values are the raw, ungraded card value only.</p>
     <p style="margin-top:10pt">Total: <b>${money(t.total)}</b> (${s.payment.when==="pickup" ? "due at pickup" : "paid, " + esc(s.payment.method)})</p>
     ${s.cards.some(x => x.repair) ? `<p style="font-size:10pt">Repair estimates are collected at PBG with this payment${repairEstimate(s.cards) ? ` (${money(repairEstimate(s.cards))} with PBG's ${RR.discount()}% off Restored Rarity's price)` : ""}. Adjust later if Restored Rarity's final price differs.${s.cards.some(x => x.repair && !x.repairPrice) ? ` Cards over ${money(repairCap())} are a custom quote and are not in this total yet.` : ""}</p>` : ""}
-    <p>${isRestoreSub(s) ? "Repairs by Restored Rarity TCG. No grading on this ticket." : isEvaluateSub(s) ? "Evaluate & choose by Restored Rarity TCG. No grading company is selected yet." : s.cards.some(x => (x.clean || x.eval) && x.repair) ? "Prep and restoration by Restored Rarity TCG." : "Prep services by Restored Rarity TCG."} Bring this ticket number and a photo ID to pick up.</p>
+    <p>${isRestoreSub(s) ? "Repairs by Restored Rarity TCG. No grading on this ticket." : isEvaluateSub(s) ? PBG.EVALUATE_FEE_NOTE : s.cards.some(x => (x.clean || x.eval) && x.repair) ? "Prep and restoration by Restored Rarity TCG." : "Prep services by Restored Rarity TCG."} Bring this ticket number and a photo ID to pick up.</p>
     <div style="display:flex;gap:14pt;align-items:center;margin-top:10pt"><div id="printQR" style="width:110pt;height:110pt"></div>
       <p style="font-size:10pt">${s.publicToken ? "Track your order:<br>" + esc(PBG.statusUrl(s.publicToken)) : ""}${s.termsVersion ? "<br><br>Terms you signed (version " + esc(s.termsVersion) + "):<br>pbgcardshtx.com/terms.html#" + esc(s.termsVersion) : ""}</p></div>`;
   if(s.publicToken) await drawQR($("#printQR"), PBG.statusUrl(s.publicToken));

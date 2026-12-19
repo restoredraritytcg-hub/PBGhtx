@@ -134,7 +134,7 @@ function receipt(order: any, link: string, grading: string, rules: any = {}) {
     ${cardTable(order.cards, !!order.auction_mode && order.auction_mode === "standalone")}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:15px;margin-top:18px">${lines}</table>
     ${repairOnlyOrder(order) ? `<p style="font-size:13px;color:#555;margin-top:14px">Repairs only. No grading company and no grading fee. The total includes the repair estimate, collected at PBG and owed to Restored Rarity.</p>` : ""}
-    ${evaluateOrder(order) ? `<p style="font-size:13px;color:#555;margin-top:14px">Evaluate &amp; choose is $37 per card. No grading company is selected at drop-off. Restored Rarity recommends the company after the evaluation.</p>` : ""}
+    ${evaluateOrder(order) ? `<p style="font-size:13px;color:#555;margin-top:14px">At drop-off, PBG collected only the $37 Evaluate &amp; Choose fee per card, plus any repair estimate if a repair was added. No grading company fee was collected up front. Grading fees are quoted and collected only after you approve the evaluation and market recommendation. If a card is not worth grading, it can be marked ready for pickup with no grading fee. The $37 evaluation fee is not refunded.</p>` : ""}
     ${order.auction_house ? `<p style="font-size:14px;background:#eef3fa;padding:12px 14px;border-radius:8px;margin-top:18px"><b>Auction:</b> your cards go to ${h(house)}${order.auction_mode === "after_grading" ? " as soon as they're graded" : ""}. You receive <b>100% of the hammer price</b>; the buyer's premium is paid by the buyer. We pay you by ${h(order.payout_method ?? "your chosen method")}${order.payout_details ? " (" + h(order.payout_details) + ")" : ""} once ${h(house)} pays us.</p>` : ""}
     <p style="font-size:13px;color:#555;margin-top:18px">Pickup: bring your ticket number and a photo ID. Storage is free for 30 days after we tell you your cards are ready, then $1 per card per day. Unclaimed cards are handled as described in section ${termsSec(order)} of the terms you signed.</p>
     <p style="font-size:13px;color:#555">Your signed terms${order.terms_version ? ` (version ${h(order.terms_version)})` : ""}: <a href="${termsLink(order)}" style="color:#E31B23">${termsLink(order)}</a></p>`;
@@ -204,7 +204,10 @@ Deno.serve(async (req) => {
   if (evaluate) {
     for (const s of list) {
       if (s.code === "at_partner") { s.label = "With Restored Rarity for evaluation"; s.customer_text = "Your cards are with our partner, Restored Rarity TCG, for a full evaluation and a market recommendation."; }
-      if (s.code === "prep_done") { s.label = "Evaluation complete"; s.customer_text = "The evaluation is finished. PBG will confirm the recommended grading company with you."; }
+      if (s.code === "prep_done") { s.label = "Evaluation complete"; s.customer_text = "The evaluation is finished. PBG will confirm the recommended grading company with you. Grading fees are quoted and collected only after you approve that recommendation."; }
+      if (s.code === "ready" && (!order.grader || order.grader === "None")) {
+        s.customer_text = "Your cards are back at PBG and ready for pickup. This ticket was not sent for grading, so there is no grading fee. The $37 Evaluate & Choose fee is not refunded. Bring your ticket number and a photo ID.";
+      }
     }
   }
   const note = ev.note && ev.stage !== "checked_in" ? `<p style="background:#f6f6f6;border-left:4px solid #E31B23;padding:12px 14px;margin:16px 0">${h(ev.note)}</p>` : "";
@@ -215,7 +218,7 @@ Deno.serve(async (req) => {
       await send("receipt", order.email, `Your PBG receipt: ticket ${order.ticket}`, layout(`Thanks, ${order.customer_first}. Here's your receipt.`, `
         ${receipt(order, link, grading, ((await db.from("pricing").select("rules").eq("id", 1).maybeSingle()).data ?? {}).rules ?? {})}
         <p style="font-size:14px;color:#555">We'll email you as your cards move through each stage. Keep this email for pickup.</p>
-        ${repairOnly ? `<p style="font-size:13px;color:#555;margin-top:16px">This ticket is repairs only, with no grading. Repairs are done by Restored Rarity TCG. PBG collects the estimate at payment.</p>` : evaluate ? `<p style="font-size:13px;color:#555;margin-top:16px">This ticket is Evaluate &amp; choose at $37 per card. Restored Rarity assesses each card and recommends a grading company. No grading company is selected yet.</p>` : order.has_prep ? `<p style="font-size:13px;color:#555;margin-top:16px">Full evaluations, prep and repairs are done by restoration professionals at our partner, Restored Rarity TCG.</p>` : ""}`), order, ev.id);
+        ${repairOnly ? `<p style="font-size:13px;color:#555;margin-top:16px">This ticket is repairs only, with no grading. Repairs are done by Restored Rarity TCG. PBG collects the estimate at payment.</p>` : evaluate ? `<p style="font-size:13px;color:#555;margin-top:16px">This ticket is Evaluate &amp; choose at $37 per card. Drop-off collected only that fee, plus any repair estimate. No grading company fee was collected up front. Restored Rarity assesses each card and recommends a grading company. Grading fees are quoted and collected only after you approve that recommendation. If a card is not worth grading, it can be marked ready for pickup with no grading fee. The $37 evaluation fee is not refunded.</p>` : order.has_prep ? `<p style="font-size:13px;color:#555;margin-top:16px">Full evaluations, prep and repairs are done by restoration professionals at our partner, Restored Rarity TCG.</p>` : ""}`), order, ev.id);
     }
     // Shop copy
     if (env("SHOP_EMAIL")) {

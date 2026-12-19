@@ -12,7 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="../pbg-config.js?v=20261116a"></script>
 <script src="../gem-fee.js?v=20261130a"></script>
-<script src="../pbg-api.js?v=20261219a"></script>
+<script src="../pbg-api.js?v=20261219b"></script>
 <script src="../site-content.js?v=20261130a"></script>
 <script src="site-editor.js?v=20261125b"></script>
 <style>
@@ -549,6 +549,17 @@ function repairPriceField(c){
 async function detail(id){
   $("#app").innerHTML = `<div class="wrap"><div class="empty">Loading order…</div></div>`;
   let o; try{ o = await PBG.getOrder(id); }catch(e){ $("#app").innerHTML = `<div class="wrap"><a class="btn btn-ghost back" href="#">Back to orders</a><div class="panel">Couldn't open this order: ${esc(e.message)}</div></div>`; return; }
+  let pricing = null; try{ pricing = await PBG.getPricing(); }catch(_){}
+  const gradeCompanies = (pricing && Array.isArray(pricing.graders) && pricing.graders.length) ? pricing.graders : [
+    { name: "PSA", tiers: [{ name: "Value", fee: 39.99, active: true }, { name: "Standard", fee: 59.99, active: true }, { name: "Priority", fee: 79.99, active: true }] },
+    { name: "CGC", tiers: [{ name: "Economy", fee: 20, active: true }, { name: "Standard", fee: 55, active: true }] },
+    { name: "BGS", tiers: [{ name: "Express", fee: 79.95, active: true }] },
+    { name: "SGC", tiers: [{ name: "Standard", fee: 30, active: true }] },
+    { name: "TAG", tiers: [{ name: "Base", fee: 39.95, active: true }, { name: "Standard", fee: 59.95, active: true }] }
+  ];
+  const markup = pricing && pricing.rules && pricing.rules.markup != null ? +pricing.rules.markup : 20;
+  const paidAtDropoff = PBG.dropoffCollected(o);
+  const balanceDue = PBG.remainingDue(o);
   const s = info(o), partner = me.role === "partner";
   const reached = {}; o.stage_events.forEach(e => { if(!reached[e.stage]) reached[e.stage] = e.created_at; });
   const canSet = st => !partner || st.phase === "partner";
@@ -580,18 +591,22 @@ async function detail(id){
           <div><span>Reach by</span><b>${esc(o.contact_pref || "Text")}</b></div>
           <div><span>Mailing address</span><b>${esc(o.mailing_address || "None")}</b></div>`}
           <div><span>${repairOnly || evaluateChoose ? "Service" : "Grading"}</span><b>${esc(PBG.ticketServiceLabel(o))}</b></div>
-          ${evaluateChoose && !partner ? `<div style="grid-column:1/-1"><span>Assign grading company</span>
-            <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-top:8px;align-items:end">
-              <label class="f">Company<select class="t" id="asgG"><option value="">Pick a company</option>${["PSA","CGC","BGS","SGC","TAG"].map(g => `<option value="${g}" ${o.grader===g?"selected":""}>${esc(PBG.graderName(g))}</option>`).join("")}</select></label>
-              <label class="f">Service level<input class="t" id="asgT" value="${esc(o.tier || "")}" placeholder="e.g. Value, Standard"></label>
-              <button class="btn btn-ink btn-sm" id="asgSave">Save assignment</button>
+          ${evaluateChoose && !partner ? `<div style="grid-column:1/-1"><span>After the customer approves the recommendation</span>
+            <p style="margin:6px 0 8px;color:var(--steel);font-size:13px">Drop-off collected only the $37 Evaluate &amp; Choose fee per card${rep.amt ? ", plus the repair estimate" : ""}. No grading company fee was collected up front. After the customer approves the recommended grader and service level, assign them here and add the grading fee before shipping. If the card is not worth grading, mark it ready for pickup with no grader and no refund of the $37 fee.</p>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px;margin-top:8px;align-items:end">
+              <label class="f">Company<select class="t" id="asgG"><option value="">Pick a company</option>${gradeCompanies.map(g => `<option value="${esc(g.name)}" ${o.grader===g.name?"selected":""}>${esc(PBG.graderName(g.name))}</option>`).join("")}</select></label>
+              <label class="f">Service level<select class="t" id="asgT"><option value="">Pick a level</option></select></label>
+              <label class="f">Grading fee per card $<input class="t" id="asgFee" type="number" inputmode="decimal" min="0" step="0.01" value="${o.grade_each ? esc(o.grade_each) : ""}" placeholder="Auto from level"></label>
+              <button class="btn btn-ink btn-sm" id="asgSave">Assign and add grading fee</button>
             </div>
-            <small style="display:block;color:var(--steel);font-size:12px;margin-top:6px">No grader is selected at drop-off. After Restored Rarity recommends a company, assign it here. Grading fees are added to the ticket then.</small></div>` : ""}
+            <p id="asgPreview" style="margin:8px 0 0;font-size:13px;color:var(--steel)"></p>
+            ${(!o.grader || o.grader === "None") && o.current_stage !== "ready" && o.current_stage !== "picked_up" ? `<div style="margin-top:10px"><button class="btn btn-line btn-sm" id="evalReady">Not worth grading: mark ready for pickup</button></div>` : ""}
+            </div>` : ""}
           ${o.auction_house ? `<div><span>Auction</span><b>${esc(o.auction_house === "Best fit" ? "PBG picks the house" : o.auction_house)}${o.auction_mode === "after_grading" ? ", after grading" : ""}</b></div>
           ${partner ? "" : `<div><span>Pay the customer by</span><b>${esc(o.payout_method || "Not set")}${o.payout_details ? ": " + esc(o.payout_details) : ""}</b></div>
           <div><span>Hammer total, owed to customer</span><b>${money(hammer)}</b></div>`}` : ""}
           ${o.if_low_grade ? `<div><span>If evaluation is low</span><b>${esc({call:"Call customer first",submit:"Submit anyway",return:"Return ungraded"}[o.if_low_grade] || o.if_low_grade)}</b></div>` : ""}
-          ${partner ? "" : `<div><span>Total</span><b>${money(cust)} ${o.payment_when === "pickup" ? "due at pickup" : ((+o.gem_fees || 0) ? "on the ticket" : "paid at drop-off")}</b>${rep.amt ? `<small style="display:block;color:var(--steel);font-size:12px">Includes repairs.</small>` : ""}${(+o.gem_fees || 0) && o.payment_when !== "pickup" ? `<small style="display:block;color:var(--steel);font-size:12px">Drop-off payment did not include the gem fee. Collect ${money(o.gem_fees)} at pickup.</small>` : ""}</div>`}
+          ${partner ? "" : `<div><span>Total</span><b>${money(cust)} ${o.payment_when === "pickup" ? "due at pickup" : (balanceDue > 0 ? "on the ticket" : ((+o.gem_fees || 0) ? "on the ticket" : "paid at drop-off"))}</b>${rep.amt ? `<small style="display:block;color:var(--steel);font-size:12px">Includes repairs.</small>` : ""}${evaluateChoose ? `<small style="display:block;color:var(--steel);font-size:12px">Paid at drop-off ${money(paidAtDropoff)}. Remaining balance due ${money(balanceDue)}${balanceDue ? " (grading fees quoted after the recommendation was approved)" : ""}.</small>` : ""}${(+o.gem_fees || 0) && o.payment_when !== "pickup" ? `<small style="display:block;color:var(--steel);font-size:12px">Drop-off payment did not include the gem fee. Collect ${money(o.gem_fees)} at pickup.</small>` : ""}</div>`}
           ${o.grader && o.grader !== "None" ? `<div><span>Gem fees</span><b id="gemFees">${money(o.gem_fees || 0)}</b><small style="display:block;color:var(--steel);font-size:12px">${(+o.gem_fees || 0) ? `Added after grading from the graded value (${o.gem_count || 0} card${+o.gem_count === 1 ? "" : "s"}). Included in the total. $20 per full $2,000, cap $50,000.` : "None yet. Enter each card's graded value when it comes back. Not charged at drop-off."}</small></div>` : ""}
           ${rep.cards ? `<div><span>Restored Rarity repairs (${rep.cards})</span><b>${rep.amt ? money(rep.amt) : "Not priced yet"}</b><small style="display:block;color:var(--steel);font-size:12px">${rep.legacy ? "Includes a quote entered earlier. " : ""}${rep.estimated ? "Estimate with PBG's 10% off. " : ""}Collected at PBG at payment. Adjust later if Restored Rarity's final price differs.</small></div>
           ${o.repair_paid ? `<div><span>Repairs collected</span><b>${money(o.repair_paid)}</b><small style="display:block;color:var(--steel);font-size:12px">${o.repair_paid_method ? esc(o.repair_paid_method) + ", " : ""}${fmtDate(o.repair_paid_at)}. Recorded collection. The amount owed is the earlier quote or the estimate.</small></div>` : ""}` : ""}
@@ -800,12 +815,43 @@ async function detail(id){
     try{ await PBG.updateOrder(o.id, { grader_order_no: $("#gno") ? $("#gno").value.trim() || null : o.grader_order_no, outbound_tracking: $("#otr") ? $("#otr").value.trim() || null : o.outbound_tracking, return_tracking: $("#rtr").value.trim() || null, internal_notes: $("#inote").value.trim() || null }); toast("Saved"); }
     catch(e){ toast(e.message); } so.disabled = false;
   };
+  const fillTiers = () => {
+    const sel = $("#asgT"); if(!sel) return;
+    const g = gradeCompanies.find(x => x.name === ($("#asgG") && $("#asgG").value));
+    const tiers = g ? (g.tiers || []).filter(t => t.active !== false) : [];
+    sel.innerHTML = `<option value="">Pick a level</option>` + tiers.map(t => `<option value="${esc(t.name)}" ${o.tier===t.name?"selected":""}>${esc(t.name)}</option>`).join("");
+    previewAssign();
+  };
+  const previewAssign = () => {
+    const out = $("#asgPreview"); if(!out) return;
+    const g = gradeCompanies.find(x => x.name === ($("#asgG") && $("#asgG").value));
+    const t = g && (g.tiers || []).find(x => x.name === ($("#asgT") && $("#asgT").value));
+    const looked = t ? Math.round(((+t.fee || 0) + markup) * 100) / 100 : 0;
+    const feeEl = $("#asgFee");
+    if(feeEl && looked && (!feeEl.value || feeEl.dataset.auto === "1")){ feeEl.value = looked.toFixed(2); feeEl.dataset.auto = "1"; }
+    const each = feeEl && feeEl.value !== "" ? +feeEl.value : looked;
+    const count = o.cards.length;
+    const add = Math.round(each * count * 100) / 100;
+    const already = Math.round((+o.grade_each || 0) * (+o.graded_count || 0) * 100) / 100;
+    const nextTotal = Math.round((cust - already + add) * 100) / 100;
+    const remain = Math.round(Math.max(0, nextTotal - paidAtDropoff) * 100) / 100;
+    out.textContent = t ? `Looked-up customer price ${money(looked)} per card (${money(t.fee)} company fee + ${money(markup)} handling). Grading fees to add: ${money(add)}. New ticket total ${money(nextTotal)}. Paid at drop-off ${money(paidAtDropoff)}. Remaining balance due ${money(remain)}.` : "Pick a company and service level to look up the grading fee.";
+  };
+  if($("#asgG")){ $("#asgG").onchange = fillTiers; fillTiers(); }
+  if($("#asgT")) $("#asgT").onchange = previewAssign;
+  if($("#asgFee")) $("#asgFee").oninput = () => { $("#asgFee").dataset.auto = "0"; previewAssign(); };
   const asg = $("#asgSave"); if(asg) asg.onclick = async () => {
-    const grader = $("#asgG").value, tier = $("#asgT").value.trim();
-    if(!grader || !tier){ toast("Pick a grading company and enter the service level."); return; }
+    const grader = $("#asgG").value, tier = $("#asgT").value, fee = $("#asgFee").value;
+    if(!grader || !tier){ toast("Pick a grading company and service level."); return; }
     asg.disabled = true;
-    try{ await PBG.assignGrader(o.id, grader, tier); toast("Grading company assigned"); detail(o.id); }
+    try{ await PBG.assignGrader(o.id, grader, tier, fee); toast("Grading company assigned and grading fee added"); detail(o.id); }
     catch(e){ toast(e.message); asg.disabled = false; }
+  };
+  const evalReady = $("#evalReady"); if(evalReady) evalReady.onclick = async () => {
+    if(!await confirmBox("Mark this Evaluate & Choose ticket ready for pickup?", "No grading company will be assigned. There is no grading fee. The $37 Evaluate & Choose fee is not refunded.", "Mark ready")) return;
+    evalReady.disabled = true;
+    try{ await PBG.markEvaluateReady(o.id); toast("Marked ready for pickup"); detail(o.id); }
+    catch(e){ toast(e.message); evalReady.disabled = false; }
   };
 }
 
