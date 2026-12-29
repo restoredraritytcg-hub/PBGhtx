@@ -8,7 +8,7 @@
 //   FROM_EMAIL           e.g. "PBG Cards & Collectibles <orders@pbgcardshtx.com>" (domain verified in Resend)
 //   REPLY_TO             e.g. the shop's Gmail, where customer replies should go
 //   SHOP_EMAIL           gets a copy of every new order (comma-separate for several)
-//   PARTNER_EMAIL        Restored Rarity, gets orders with cleaning / evaluation / repair
+//   PARTNER_EMAIL        Restored Rarity: check-in notice when has_prep is true, and a handoff when any order reaches at_partner
 //   STATUS_URL           public status page, e.g. https://pbgcardshtx.com/status.html
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided automatically.
 //
@@ -28,10 +28,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Stage = { grader: string; position: number; code: string; label: string; customer_text: string; notify_customer: boolean };
 
+// Keep in step with PBG.stageList in pbg-api.js. Every submission includes *partner.
 function stageList(order: any, rows: Stage[]) {
   const by = (g: string) => rows.filter((r) => r.grader === g).sort((a, b) => a.position - b.position);
-  let list = by("*pre");
-  if (order.has_prep) list = list.concat(by("*partner"));
+  let list = by("*pre").concat(by("*partner"));
   if (order.grader && order.grader !== "None") {
     list = list.concat(by("*ship"));
     const own = by(order.grader);
@@ -200,7 +200,7 @@ Deno.serve(async (req) => {
     if (ev.stage === "at_partner" && env("PARTNER_EMAIL")) {
       await send("partner_handoff", env("PARTNER_EMAIL"), `PBG ticket ${order.ticket} handed off for prep`, layout(`Cards handed off: ${order.ticket}`, `
         <p>PBG marked ticket <b>${h(order.ticket)}</b> as with Restored Rarity. Add evaluation results in the staff portal, then set the order to "Prep complete".</p>
-        ${note}${cardTable(order.cards.filter((c: any) => c.clean || c.eval || c.repair))}`), order, ev.id);
+        ${note}${cardTable(order.cards)}`), order, ev.id);
     }
     // Customer stage update
     if (order.email && ev.email_customer && ev.visible_to_customer) {
