@@ -143,6 +143,18 @@
     if(order.repair_included == null || order.repair_included === "") return r2(base + due);
     return r2(base + Math.max(0, r2(due - (+order.repair_included || 0))));
   }
+  // Restoration only: no grading company, and every card is a repair with no prep or evaluation.
+  // Repairs stay out of rr_share. customerTotal already includes the estimate via repair_included.
+  function isRepairOnly(order){
+    if(!order) return false;
+    const auction = order.auction_mode === "standalone" || (order.auction && order.auction.mode === "standalone");
+    if(auction) return false;
+    if(order.grader && order.grader !== "None") return false;
+    const cards = order.cards;
+    if(!Array.isArray(cards) || !cards.length) return !!order.repair_only;
+    if(cards.length === 1 && cards[0] && cards[0].count != null && cards[0].repair == null) return !!order.repair_only;
+    return cards.every(c => c && c.repair && !c.clean && !c.eval);
+  }
 
   // Every submission stops at Restored Rarity, including a no-grader or auction-only ticket.
   // has_prep is paid prep or a full evaluation. It does not decide this path.
@@ -160,8 +172,15 @@
     list = list.concat(by(order.auction_house && !declined ? "*auction" : "*post"));
     const name = graderName(order.grader), house = order.auction_house && order.auction_house !== "Best fit" ? order.auction_house : "the auction house";
     const fill = t => t.replaceAll("{grader}", name).replaceAll("{house}", house);
-    return list.map(r => ({ ...r, label: fill(r.label), customer_text: fill(r.customer_text),
-      phase: r.grader === "*pre" || r.grader === "*post" ? "shop" : r.grader === "*partner" ? "partner" : r.grader === "*ship" ? "ship" : r.grader === "*auction" ? "auction" : "grader" }));
+    const restore = isRepairOnly(order);
+    return list.map(r => {
+      let label = fill(r.label), customer_text = fill(r.customer_text);
+      // Stored stage names stay as they are. A repair-only ticket says restoration on screen.
+      if(restore && r.code === "at_partner"){ label = "With Restored Rarity for restoration"; customer_text = "Your cards are with our partner, Restored Rarity TCG, for repair."; }
+      if(restore && r.code === "prep_done"){ label = "Restoration complete"; customer_text = "The repair is finished and your cards are back at PBG."; }
+      return { ...r, label, customer_text,
+        phase: r.grader === "*pre" || r.grader === "*post" ? "shop" : r.grader === "*partner" ? "partner" : r.grader === "*ship" ? "ship" : r.grader === "*auction" ? "auction" : "grader" };
+    });
   }
 
   /* ---------- helpers ---------- */
@@ -308,10 +327,15 @@
     },
     async listOrders(){
       const { data, error } = await sb.from("orders")
-        .select("id,ticket,public_token,customer_first,customer_last,phone,email,grader,tier,has_prep,current_stage,created_at,updated_at,total,payment_when,grader_order_no,ready_at,final_notice_at,pickup_deadline,abandoned_at,auction_house,auction_mode,rr_code,cards(count)")
+        .select("id,ticket,public_token,customer_first,customer_last,phone,email,grader,tier,has_prep,current_stage,created_at,updated_at,total,payment_when,grader_order_no,ready_at,final_notice_at,pickup_deadline,abandoned_at,auction_house,auction_mode,rr_code,cards(clean,eval,repair)")
         .order("created_at", { ascending: false }).limit(1000);
       if(error) throw error;
-      return data.map(o => ({ ...o, card_count: o.cards && o.cards[0] ? o.cards[0].count : 0 }));
+      return data.map(o => {
+        const cards = Array.isArray(o.cards) ? o.cards : [];
+        const repair_only = isRepairOnly({ ...o, cards });
+        const { cards: _cards, ...rest } = o;
+        return { ...rest, card_count: cards.length, repair_only };
+      });
     },
     async auctionOrders(){
       const { data, error } = await sb.from("orders")
@@ -542,7 +566,7 @@
         stage_events: [{ id: uuid(), stage: "checked_in", note: "Cards accepted at PBG by " + s.staff, created_at: s.createdAt, visible_to_customer: true, created_by_name: (st.staff && st.staff.name) || "iPad" }] };
       st.orders.unshift(o); dsave(st); return { id: o.id };
     },
-    async listOrders(){ const st = dget(); if(!st.staff) return []; return clone(st.orders.map(o => ({ ...o, card_count: o.cards.length }))); },
+    async listOrders(){ const st = dget(); if(!st.staff) return []; return clone(st.orders.map(o => ({ ...o, card_count: o.cards.length, repair_only: isRepairOnly(o) }))); },
     async auctionOrders(){ const st = dget(); if(!st.staff || !["owner","staff"].includes(st.staff.role)) throw new Error("Only PBG staff can see auctions"); return clone(st.orders.filter(o => o.auction_house)); },
     async getOrder(id){ const o = dget().orders.find(x => x.id === id); if(!o) throw new Error("Order not found"); return clone(o); },
     async deleteOrder(id){ const st = dget(); if(!st.staff || st.staff.role !== "owner") throw new Error("Only an owner can delete orders"); st.orders = st.orders.filter(x => x.id !== id); dsave(st); },
@@ -618,8 +642,8 @@
       const st = dget(); if(!st.staff || !["owner","partner"].includes(st.staff.role)) throw new Error("Only owners and the partner can see payouts");
       const a = new Date(from + "T00:00:00"), b = new Date(to + "T23:59:59");
       return st.orders.filter(o => { const d = new Date(o.created_at); return d >= a && d <= b; }).sort((x, y) => x.created_at.localeCompare(y.created_at))
-        .map(o => ({ ticket: o.ticket, created_at: o.created_at, grader: o.grader, tier: o.tier, current_stage: o.current_stage, graded_count: o.graded_count || 0,
-          eval_count: o.eval_count || 0, prep_count: o.prep_count || 0, gem_count: o.gem_count || 0, gem_fees: o.gem_fees || 0, mag_count: o.mag_count || 0, mag_fees: o.mag_fees || 0, total: o.total, tax: o.tax || 0, grader_fees: o.grader_fees || 0, pbg_share: o.pbg_share || 0, rr_share: o.rr_share || 0, repair_paid: o.repair_paid || null, repair_paid_at: o.repair_paid_at || null, repair_owed: orderRepairAmount(o.cards).amt }));
+        .map(o => ({ ticket: o.ticket, created_at: o.created_at, grader: o.grader, tier: o.tier, auction_mode: o.auction_mode || null, current_stage: o.current_stage, graded_count: o.graded_count || 0,
+          eval_count: o.eval_count || 0, prep_count: o.prep_count || 0, gem_count: o.gem_count || 0, gem_fees: o.gem_fees || 0, mag_count: o.mag_count || 0, mag_fees: o.mag_fees || 0, total: o.total, tax: o.tax || 0, grader_fees: o.grader_fees || 0, pbg_share: o.pbg_share || 0, rr_share: o.rr_share || 0, repair_paid: o.repair_paid || null, repair_paid_at: o.repair_paid_at || null, repair_owed: orderRepairAmount(o.cards).amt, repair_only: isRepairOnly(o) }));
     },
     async getSite(){ return clone(siteDemo()); },
     async saveSite(key, value){
@@ -631,7 +655,7 @@
     async linkRestoredRarity(ticket, code){ const st = dget(), o = st.orders.find(x => x.ticket === ticket); if(o){ o.rr_code = code; dsave(st); } },
     async getPricing(){ const p = dget().pricing; return p ? clone(p) : null; },
     async savePricing(rules, graders){ const st = dget(); st.pricing = { rules, graders, updated_at: new Date().toISOString(), updated_by: (st.staff && st.staff.name) || "iPad" }; dsave(st); },
-    demoTokens(){ return dget().orders.map(o => ({ ticket: o.ticket, token: o.public_token, name: o.customer_first + " " + o.customer_last, grader: o.grader })); },
+    demoTokens(){ return dget().orders.map(o => ({ ticket: o.ticket, token: o.public_token, name: o.customer_first + " " + o.customer_last, grader: o.grader, repair_only: isRepairOnly(o), auction: !!o.auction_house })); },
     resetDemo(){ try{ localStorage.removeItem(DKEY); }catch(e){} demoMem = null; }
   };
 
@@ -676,7 +700,7 @@
     demoTokens: () => impl.demoTokens ? impl.demoTokens() : [],
     resetDemo: () => impl.resetDemo && impl.resetDemo(),
     stageList, graderName, statusUrl, newToken: uuid, DEFAULT_STAGES,
-    cardRepairDue, customRepairCard, orderRepairAmount, customerTotal,
+    cardRepairDue, customRepairCard, orderRepairAmount, customerTotal, isRepairOnly,
     REPAIR_CUSTOM_OVER, gemFeeFor, gemAdjustment
   };
 })();

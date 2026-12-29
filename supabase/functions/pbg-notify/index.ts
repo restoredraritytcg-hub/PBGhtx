@@ -76,6 +76,18 @@ function cardRepairDue(c: any) {
   return estimate || 0;
 }
 const repairDue = (cards: any[]) => Math.round((cards || []).reduce((a, c) => a + cardRepairDue(c), 0) * 100) / 100;
+function repairOnlyOrder(order: any) {
+  if (!order || order.auction_mode === "standalone") return false;
+  if (order.grader && order.grader !== "None") return false;
+  const cards = order.cards || [];
+  return cards.length > 0 && cards.every((c: any) => c.repair && !c.clean && !c.eval);
+}
+function serviceLabel(order: any) {
+  if (order.auction_mode === "standalone") return "auction only";
+  if (repairOnlyOrder(order)) return "restoration only (no grading)";
+  if (!order.grader || order.grader === "None") return "prep only (no grading)";
+  return `${gname(order.grader)} ${order.tier ?? ""}`.trim();
+}
 function customerTotal(order: any) {
   const due = repairDue(order.cards || []);
   const base = +order.total || 0;
@@ -102,6 +114,7 @@ function receipt(order: any, link: string, grading: string, rules: any = {}) {
     n(order.tax) ? row("Tax", money(order.tax)) : "",
     row(customerTotal(order) ? (order.payment_when === "pickup" ? "Total due at pickup" : `Total paid${order.payment_method ? " (" + h(order.payment_method) + ")" : ""}`) : "Total", money(customerTotal(order)), true),
   ].join("");
+  const restoreNote = repairOnlyOrder(order) ? `<p style="font-size:13px;color:#555;margin-top:14px">Restoration only. No grading company and no grading fee. The total includes the repair estimate, collected at PBG and owed to Restored Rarity.</p>` : "";
   return `
     <p style="margin:0 0 4px;font-size:13px;color:#666;text-transform:uppercase;letter-spacing:.06em">Ticket</p>
     <p style="margin:0 0 16px;font-size:26px;font-weight:900">${h(order.ticket)}</p>
@@ -110,6 +123,7 @@ function receipt(order: any, link: string, grading: string, rules: any = {}) {
     <p style="font-size:13px;color:#555;margin:-6px 0 18px">Follow every stage of your order here, any time: <a href="${link}" style="color:#E31B23;word-break:break-all">${link}</a></p>
     ${cardTable(order.cards, !!order.auction_mode && order.auction_mode === "standalone")}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:15px;margin-top:18px">${lines}</table>
+    ${restoreNote}
     ${order.auction_house ? `<p style="font-size:14px;background:#eef3fa;padding:12px 14px;border-radius:8px;margin-top:18px"><b>Auction:</b> your cards go to ${h(house)}${order.auction_mode === "after_grading" ? " as soon as they're graded" : ""}. You receive <b>100% of the hammer price</b>; the buyer's premium is paid by the buyer. We pay you by ${h(order.payout_method ?? "your chosen method")}${order.payout_details ? " (" + h(order.payout_details) + ")" : ""} once ${h(house)} pays us.</p>` : ""}
     <p style="font-size:13px;color:#555;margin-top:18px">Pickup: bring your ticket number and a photo ID. Storage is free for 30 days after we tell you your cards are ready, then $1 per card per day. Unclaimed cards are handled as described in section ${termsSec(order)} of the terms you signed.</p>
     <p style="font-size:13px;color:#555">Your signed terms${order.terms_version ? ` (version ${h(order.terms_version)})` : ""}: <a href="${termsLink(order)}" style="color:#E31B23">${termsLink(order)}</a></p>`;
@@ -167,7 +181,14 @@ Deno.serve(async (req) => {
   const stage = list.find((s) => s.code === ev.stage) ?? { label: ev.stage, customer_text: "" };
   const idx = list.findIndex((s) => s.code === ev.stage);
   const link = `${env("STATUS_URL", "https://pbgcardshtx.com/status.html").replace(/#.*$/, "")}#${order.public_token}`;
-  const grading = order.grader === "None" ? (order.auction_mode === "standalone" ? "auction only" : "prep only (no grading)") : `${gname(order.grader)} ${order.tier ?? ""}`.trim();
+  const grading = serviceLabel(order);
+  const repairOnly = repairOnlyOrder(order);
+  if (repairOnly) {
+    for (const s of list) {
+      if (s.code === "at_partner") { s.label = "With Restored Rarity for restoration"; s.customer_text = "Your cards are with our partner, Restored Rarity TCG, for repair."; }
+      if (s.code === "prep_done") { s.label = "Restoration complete"; s.customer_text = "The repair is finished and your cards are back at PBG."; }
+    }
+  }
   const note = ev.note && ev.stage !== "checked_in" ? `<p style="background:#f6f6f6;border-left:4px solid #E31B23;padding:12px 14px;margin:16px 0">${h(ev.note)}</p>` : "";
 
   if (ev.stage === "checked_in") {
@@ -176,13 +197,13 @@ Deno.serve(async (req) => {
       await send("receipt", order.email, `Your PBG receipt: ticket ${order.ticket}`, layout(`Thanks, ${order.customer_first}. Here's your receipt.`, `
         ${receipt(order, link, grading, ((await db.from("pricing").select("rules").eq("id", 1).maybeSingle()).data ?? {}).rules ?? {})}
         <p style="font-size:14px;color:#555">We'll email you as your cards move through each stage. Keep this email for pickup.</p>
-        ${order.has_prep ? `<p style="font-size:13px;color:#555;margin-top:16px">Full evaluations, prep and repairs are done by restoration professionals at our partner, Restored Rarity TCG.</p>` : ""}`), order, ev.id);
+        ${repairOnly ? `<p style="font-size:13px;color:#555;margin-top:16px">This ticket is restoration only, with no grading. Repairs are done by Restored Rarity TCG. PBG collects the estimate at payment.</p>` : order.has_prep ? `<p style="font-size:13px;color:#555;margin-top:16px">Full evaluations, prep and repairs are done by restoration professionals at our partner, Restored Rarity TCG.</p>` : ""}`), order, ev.id);
     }
     // Shop copy
     if (env("SHOP_EMAIL")) {
       await send("shop_new", env("SHOP_EMAIL"), `New intake ${order.ticket}: ${order.customer_first} ${order.customer_last}, ${order.cards.length} card(s)`, layout(`New order ${order.ticket}`, `
         <p><b>${h(order.customer_first)} ${h(order.customer_last)}</b><br>${h(order.phone)}${order.email ? " | " + h(order.email) : ""}<br>Reach by ${h(order.contact_pref ?? "")}</p>
-        <p>Grading: ${h(grading)}<br>Total: ${money(customerTotal(order))} (${order.payment_when === "pickup" ? "due at pickup" : "paid, " + h(order.payment_method ?? "")})<br>Cards accepted by ${h(order.received_by ?? "")}</p>
+        <p>${repairOnly ? "Service" : "Grading"}: ${h(grading)}<br>Total: ${money(customerTotal(order))} (${order.payment_when === "pickup" ? "due at pickup" : "paid, " + h(order.payment_method ?? "")})<br>Cards accepted by ${h(order.received_by ?? "")}</p>
         ${order.customer_notes ? `<p><b>Customer note:</b> ${h(order.customer_notes)}</p>` : ""}
         ${cardTable(order.cards)}`), order, ev.id);
     }
@@ -198,9 +219,11 @@ Deno.serve(async (req) => {
   } else {
     // Partner handoff
     if (ev.stage === "at_partner" && env("PARTNER_EMAIL")) {
-      await send("partner_handoff", env("PARTNER_EMAIL"), `PBG ticket ${order.ticket} handed off for prep`, layout(`Cards handed off: ${order.ticket}`, `
-        <p>PBG marked ticket <b>${h(order.ticket)}</b> as with Restored Rarity. Add evaluation results in the staff portal, then set the order to "Prep complete".</p>
-        ${note}${cardTable(order.cards)}`), order, ev.id);
+      await send("partner_handoff", env("PARTNER_EMAIL"), repairOnly ? `PBG ticket ${order.ticket} handed off for restoration` : `PBG ticket ${order.ticket} handed off for prep`, layout(`Cards handed off: ${order.ticket}`, `
+        ${repairOnly
+          ? `<p>PBG marked ticket <b>${h(order.ticket)}</b> as with Restored Rarity for restoration only. There is no grading on this ticket. The repair estimate was collected at PBG and is owed to Restored Rarity. Set the order to "Restoration complete" when the repair is back at PBG.</p>`
+          : `<p>PBG marked ticket <b>${h(order.ticket)}</b> as with Restored Rarity. Add evaluation results in the staff portal, then set the order to "Prep complete".</p>`}
+        ${note}${cardTable(repairOnly ? order.cards.filter((c: any) => c.repair) : order.cards)}`), order, ev.id);
     }
     // Customer stage update
     if (order.email && ev.email_customer && ev.visible_to_customer) {
@@ -214,7 +237,7 @@ Deno.serve(async (req) => {
         ${idx >= 0 ? `<p style="font-size:14px;color:#555">Step ${idx + 1} of ${list.length} for your ${h(grading)} order.</p>` : ""}
         ${ready && order.payment_when === "pickup" ? `<p>Balance due at pickup: <b>${money(customerTotal(order))}</b>. Bring your ticket number and a photo ID.</p>` : ""}
         ${ready ? `<p style="font-size:14px;background:#fff4cc;padding:10px 12px;border-radius:8px">Storage is free until <b>${new Date(new Date(order.ready_at ?? ev.created_at).getTime() + 30 * 86400000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}</b>. After that, a holding fee of $1 per card per day applies (terms section ${termsSec(order)}).</p>` : ""}
-        ${button(link, done ? "See your grades" : "Track your order")}
+        ${button(link, done ? (repairOnly ? "See your order" : "See your grades") : "Track your order")}
         ${graded || order.cards.some((c: any) => c.eval_result) ? cardTable(order.cards, graded) : ""}`), order, ev.id);
     }
   }

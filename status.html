@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="pbg-config.js?v=20261116a"></script>
-<script src="pbg-api.js?v=20261130b"></script>
+<script src="pbg-api.js?v=20261215a"></script>
 <style>
 :root{--red:#E31B23;--panel:#151515;--line:#2E2E2E;--smoke:#B4B4B4;--green:#2BD46A}
 *{box-sizing:border-box}
@@ -90,7 +90,7 @@ const HELP = `<section><div class="help"><div><b>Questions about your order?</b>
 function notFound(){
   let demo = "";
   if(PBG.mode === "demo"){
-    demo = `<div class="demo"><b>Demo mode.</b> Pick a sample order to see what customers see:${PBG.demoTokens().map(t => `<a href="#${t.token}">${esc(t.ticket)}: ${esc(t.name)}, ${t.grader === "None" ? "prep only" : esc(PBG.graderName(t.grader))}</a>`).join("")}</div>`;
+    demo = `<div class="demo"><b>Demo mode.</b> Pick a sample order to see what customers see:${PBG.demoTokens().map(t => `<a href="#${t.token}">${esc(t.ticket)}: ${esc(t.name)}, ${t.repair_only ? "restoration only" : t.grader === "None" ? (t.auction ? "auction" : "prep only") : esc(PBG.graderName(t.grader))}</a>`).join("")}</div>`;
   }
   $("#app").innerHTML = `<div class="hero"><h1>We couldn't find that order</h1>
     <p class="muted" style="margin-top:12px">Use the link or QR code on your PBG receipt. If it still won't open, call the shop with your ticket number and we'll look it up.</p></div>${demo}${HELP}`;
@@ -108,8 +108,9 @@ async function load(){
   const reached = {}; (o.events || []).forEach(e => { if(!reached[e.stage]) reached[e.stage] = e.at; });
   const pct = Math.round(idx / Math.max(1, list.length - 1) * 100);
   const gname = o.grader === "None" ? null : PBG.graderName(o.grader);
+  const repairOnly = PBG.isRepairOnly(o);
   const house = o.auction_house && o.auction_house !== "Best fit" ? o.auction_house : "the auction house";
-  const phaseName = p => ({ shop: "At PBG", partner: "Prep with Restored Rarity TCG", ship: "Shipping", grader: "At " + gname, auction: "Auction at " + house }[p]);
+  const phaseName = p => ({ shop: "At PBG", partner: repairOnly ? "Restoration with Restored Rarity TCG" : "Prep with Restored Rarity TCG", ship: "Shipping", grader: "At " + gname, auction: "Auction at " + house }[p]);
   const hammer = o.cards.reduce((a, c) => a + (+c.hammer_price || 0), 0);
   const notes = (o.events || []).filter(e => e.note).reverse();
   const done = ["ready","picked_up","auction_sold","auction_paid"].includes(o.current_stage);
@@ -120,7 +121,8 @@ async function load(){
     <div class="hero">
       <p class="tk">Ticket ${esc(o.ticket)} &nbsp; Checked in ${fmt(o.created_at)}</p>
       <h1>Hi ${esc(o.first_name)}, here's where your cards are.</h1>
-      <p class="muted" style="margin-top:8px">${o.cards.length} card${o.cards.length === 1 ? "" : "s"} ${gname ? `for ${esc(gname)} ${esc(o.tier || "")} grading` : o.auction_house ? "for auction" : "for prep with Restored Rarity TCG"}${o.auction_house ? (gname ? `, then auction at ${esc(house)}` : ` at ${esc(house)}`) : ""}.</p>
+      <p class="muted" style="margin-top:8px">${o.cards.length} card${o.cards.length === 1 ? "" : "s"} ${gname ? `for ${esc(gname)} ${esc(o.tier || "")} grading` : o.auction_house ? "for auction" : repairOnly ? "for restoration with Restored Rarity TCG" : "for prep with Restored Rarity TCG"}${o.auction_house ? (gname ? `, then auction at ${esc(house)}` : ` at ${esc(house)}`) : ""}.</p>
+      ${repairOnly && !(o.current_stage === "ready" && o.payment_when === "pickup") ? `<p style="color:#fff;margin-top:10px">Ticket total <b>$${PBG.customerTotal(o).toFixed(2)}</b>${o.payment_when === "pickup" ? ", due at pickup" : ", paid at drop-off"}. That total is the repair estimate. No grading fee.</p>` : ""}
       <div class="now"><span>${done ? "Good news" : "Current stage"}</span><h2>${esc(cur.label)}</h2><p>${esc(cur.customer_text)}</p>
         ${o.auction_house && hammer ? `<p style="color:#fff;margin-top:10px">Hammer price so far: <b>$${hammer.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>. You get 100% of it.</p>` : ""}
         ${o.current_stage === "ready" && o.payment_when === "pickup" ? `<p style="color:#fff;margin-top:10px">Balance due at pickup: <b>$${PBG.customerTotal(o).toFixed(2)}</b></p>` : ""}</div>
