@@ -182,6 +182,10 @@ alter table public.orders add column if not exists abandoned_at        timestamp
 alter table public.orders add column if not exists ready_at            timestamptz;  -- first "Ready for pickup" notice; starts the 30-day free period
 -- Repair dollars already inside subtotal/total. Null on orders saved before that fold-in.
 alter table public.orders add column if not exists repair_included numeric(10,2);
+alter table public.orders add column if not exists intake_path text;
+alter table public.orders add column if not exists market_eval_count int default 0;
+alter table public.orders add column if not exists market_eval_fees numeric(10,2) default 0;
+alter table public.orders add column if not exists dropoff_collected numeric(10,2);
 create index if not exists orders_stage_idx on public.orders (current_stage);
 create index if not exists orders_created_idx on public.orders (created_at desc);
 
@@ -215,6 +219,8 @@ create table if not exists public.cards (
 );
 alter table public.cards add column if not exists repair_estimate numeric(10,2);
 alter table public.cards add column if not exists graded_value numeric(10,2);
+alter table public.cards add column if not exists market_eval boolean not null default false;
+alter table public.cards add column if not exists crack_out boolean not null default false;
 
 create table if not exists public.stage_events (
   id                 bigserial primary key,
@@ -288,9 +294,11 @@ returns json language sql stable security definer set search_path = public as $$
     'total', o.total, 'payment_when', o.payment_when, 'return_tracking', o.return_tracking,
     'auction_house', o.auction_house, 'auction_mode', o.auction_mode, 'terms_version', o.terms_version,
     'repair_included', o.repair_included,
+    'intake_path', o.intake_path, 'market_eval_count', o.market_eval_count, 'dropoff_collected', o.dropoff_collected,
     'cards', coalesce((select json_agg(json_build_object(
         'position', c.position, 'name', c.name, 'year', c.year, 'set_name', c.set_name, 'card_number', c.card_number,
         'variant', c.variant, 'category', c.category, 'clean', c.clean, 'eval', c.eval, 'repair', c.repair, 'gem', c.gem, 'gem_fee', c.gem_fee,
+        'market_eval', c.market_eval, 'crack_out', c.crack_out,
         'graded_value', c.graded_value,
         'front_path', c.front_path, 'eval_result', c.eval_result, 'repair_quote', c.repair_quote,
         'repair_estimate', c.repair_estimate, 'repair_note', c.repair_note,
@@ -738,7 +746,7 @@ create table if not exists public.pricing (
   updated_at  timestamptz not null default now(),
   updated_by  text
 );
-insert into public.pricing (id, rules) values (1, '{"markup": 20, "evalPrice": 17, "prepPrice": 7, "magPrice": 15, "split": {"pbgPerGrade": 12, "rrPerGrade": 8, "pbgPerEval": 2, "pbgPerPrep": 2, "pbgGemPct": 70, "pbgMagPct": 100}, "pricesChecked": "Nov 9, 2026"}'::jsonb)
+insert into public.pricing (id, rules) values (1, '{"markup": 20, "evalPrice": 17, "marketEvalPrice": 20, "prepPrice": 7, "magPrice": 15, "split": {"pbgPerGrade": 12, "rrPerGrade": 8, "pbgPerEval": 2, "pbgPerPrep": 2, "pbgPerMarketEval": 10, "pbgGemPct": 70, "pbgMagPct": 100}, "pricesChecked": "Nov 9, 2026"}'::jsonb)
 on conflict (id) do update set rules = excluded.rules, updated_at = now(), updated_by = 'schema.sql';
 
 alter table public.pricing enable row level security;
@@ -759,12 +767,14 @@ begin
       coalesce(new.graded_count,0) * coalesce((sp->>'pbgPerGrade')::numeric,0)
     + coalesce(new.eval_count,0)   * coalesce((sp->>'pbgPerEval')::numeric,0)
     + coalesce(new.prep_count,0)   * coalesce((sp->>'pbgPerPrep')::numeric,0)
+    + coalesce(new.market_eval_count,0) * coalesce((sp->>'pbgPerMarketEval')::numeric, 10)
     + coalesce(new.gem_fees,0) * pct / 100
     + coalesce(new.mag_fees,0) * mpct / 100, 2);
   new.rr_share := round(
       coalesce(new.graded_count,0) * coalesce((sp->>'rrPerGrade')::numeric,0)
     + coalesce(new.eval_count,0)   * (coalesce((r->>'evalPrice')::numeric,0) - coalesce((sp->>'pbgPerEval')::numeric,0))
     + coalesce(new.prep_count,0)   * (coalesce((r->>'prepPrice')::numeric,0) - coalesce((sp->>'pbgPerPrep')::numeric,0))
+    + coalesce(new.market_eval_count,0) * (coalesce((r->>'marketEvalPrice')::numeric, 20) - coalesce((sp->>'pbgPerMarketEval')::numeric, 10))
     + coalesce(new.gem_fees,0) * (100 - pct) / 100
     + coalesce(new.mag_fees,0) * (100 - mpct) / 100, 2);
   return new;
