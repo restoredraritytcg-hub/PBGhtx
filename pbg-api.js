@@ -10,6 +10,10 @@
     ["*pre",1,"checked_in","Checked in at PBG","Your cards are at the shop and logged on your ticket."],
     ["*partner",1,"at_partner","With Restored Rarity for prep","Your cards are with our partner, Restored Rarity TCG, for cleaning or a pre-grade evaluation."],
     ["*partner",2,"prep_done","Prep complete","Prep is finished and your cards are back at PBG."],
+    ["*restore",1,"rr_received","Received at Restored Rarity","Restored Rarity has received your cards."],
+    ["*restore",2,"rr_in_progress","Restoration in progress","Restored Rarity is restoring your cards."],
+    ["*restore",3,"rr_complete","Restoration complete","Restoration is finished. Your cards are still with Restored Rarity."],
+    ["*restore",4,"back_at_pbg","Back at PBG","Your cards are back at PBG."],
     ["*ship",1,"shipped_to_grader","On the way to {grader}","Your cards are packed and shipped to {grader} with our next submission."],
     ["PSA",1,"psa_arrived","Arrived at PSA","PSA has the package. It is waiting to be opened and logged."],
     ["PSA",2,"psa_order_prep","Order prep","PSA opened the submission and logged it. Their turnaround clock starts here."],
@@ -52,7 +56,7 @@
     ["*auction",4,"auction_sold","Sold","Your auction closed. We'll pay you 100% of the hammer price as soon as {house} pays us."],
     ["*auction",5,"auction_paid","Paid out","We've paid you 100% of the hammer price. Thanks for consigning with PBG."]
   ].map(([grader,position,code,label,customer_text]) => ({grader,position,code,label,customer_text,
-    notify_customer: !["psa_order_prep","psa_qa1","psa_qa2","cgc_received","cgc_qc","bgs_invoiced","sgc_received","sgc_qc","tag_received","tag_qa","auction_received"].includes(code)}));
+    notify_customer: !["psa_order_prep","psa_qa1","psa_qa2","cgc_received","cgc_qc","bgs_invoiced","sgc_received","sgc_qc","tag_received","tag_qa","auction_received","rr_received","rr_in_progress"].includes(code)}));
 
   const GRADER_NAMES = { BGS: "Beckett" };
   const graderName = g => GRADER_NAMES[g] || g;
@@ -220,6 +224,37 @@
     const cards = order.cards;
     return Array.isArray(cards) && cards.length > 0 && cards.every(c => c && c.market_eval);
   }
+  // Restoration Only and Restoration & Then Grading. Grading-prep tickets stay on at_partner / prep_done.
+  function isRestorationTicket(order){
+    if(!order) return false;
+    if(intakePathOf(order) === "repair_grade") return true;
+    return isRepairOnly(order);
+  }
+  const RESTORE_STAGES = ["rr_received","rr_in_progress","rr_complete","back_at_pbg"];
+  const PREP_STAGES = ["at_partner","prep_done"];
+  function canonicalStage(order){
+    if(!order) return null;
+    const code = order.current_stage;
+    if(!isRestorationTicket(order)) return code;
+    if(code === "at_partner") return "rr_received";
+    if(code === "prep_done") return "back_at_pbg";
+    return code;
+  }
+  function canonicalEventStage(order, stage){
+    if(!isRestorationTicket(order)) return stage;
+    if(stage === "at_partner") return "rr_received";
+    if(stage === "prep_done") return "back_at_pbg";
+    return stage;
+  }
+  function partnerCanSetStage(order, code){
+    if(isRestorationTicket(order)) return RESTORE_STAGES.includes(code) || PREP_STAGES.includes(code);
+    return PREP_STAGES.includes(code);
+  }
+  function restoreStageRows(rows){
+    const own = (rows || []).filter(r => r.grader === "*restore").sort((a,b) => a.position - b.position);
+    if(own.length) return own;
+    return DEFAULT_STAGES.filter(r => r.grader === "*restore");
+  }
   function ticketServiceLabel(order){
     if(!order) return "";
     const path = intakePathOf(order);
@@ -236,10 +271,12 @@
 
   // Every submission stops at Restored Rarity, including a no-grader or auction-only ticket.
   // has_prep is paid prep or a full evaluation. It does not decide this path.
+  // Restoration Only and Restoration & Then Grading use *restore instead of *partner.
   function stageList(order, rows){
     rows = rows || DEFAULT_STAGES;
     const by = g => rows.filter(r => r.grader === g).sort((a,b) => a.position - b.position);
-    let list = by("*pre").concat(by("*partner"));
+    const restore = isRestorationTicket(order);
+    let list = by("*pre").concat(restore ? restoreStageRows(rows) : by("*partner"));
     if(order.grader && order.grader !== "None"){
       list = list.concat(by("*ship"));
       const own = by(order.grader);
@@ -250,20 +287,18 @@
     list = list.concat(by(order.auction_house && !declined ? "*auction" : "*post"));
     const name = graderName(order.grader), house = order.auction_house && order.auction_house !== "Best fit" ? order.auction_house : "the auction house";
     const fill = t => t.replaceAll("{grader}", name).replaceAll("{house}", house);
-    const restore = isRepairOnly(order);
     const evaluate = isEvaluateChoose(order);
     return list.map(r => {
       let label = fill(r.label), customer_text = fill(r.customer_text);
-      // Stored stage names stay as they are. A repair-only ticket says restoration on screen.
-      if(restore && r.code === "at_partner"){ label = "With Restored Rarity for restoration"; customer_text = "Your cards are with our partner, Restored Rarity TCG, for repair."; }
-      if(restore && r.code === "prep_done"){ label = "Restoration complete"; customer_text = "The repair is finished and your cards are back at PBG."; }
       if(evaluate && r.code === "at_partner"){ label = "With Restored Rarity for evaluation"; customer_text = "Your cards are with our partner, Restored Rarity TCG, for a full evaluation and a market recommendation."; }
       if(evaluate && r.code === "prep_done"){ label = "Evaluation complete"; customer_text = "The evaluation is finished. PBG will confirm the recommended grading company with you. Grading fees are quoted and collected only after you approve that recommendation."; }
       if(evaluate && r.code === "ready" && (!order.grader || order.grader === "None")){
         customer_text = "Your cards are back at PBG and ready for pickup. This ticket was not sent for grading, so there is no grading fee. The $37 Evaluate & Choose fee is not refunded. Bring your ticket number and a photo ID.";
       }
-      return { ...r, label, customer_text,
-        phase: r.grader === "*pre" || r.grader === "*post" ? "shop" : r.grader === "*partner" ? "partner" : r.grader === "*ship" ? "ship" : r.grader === "*auction" ? "auction" : "grader" };
+      const phase = r.grader === "*pre" || r.grader === "*post" || r.code === "back_at_pbg" ? "shop"
+        : r.grader === "*partner" || r.grader === "*restore" ? "partner"
+        : r.grader === "*ship" ? "ship" : r.grader === "*auction" ? "auction" : "grader";
+      return { ...r, label, customer_text, phase };
     });
   }
 
@@ -608,7 +643,7 @@
   };
 
   /* =================== DEMO (sample data in this browser) =================== */
-  const DKEY = "pbg.demo.v19";
+  const DKEY = "pbg.demo.v20";
   // Demo only. The live code is a hash in Supabase, set by Scott. This string does nothing once Supabase is connected.
   const DEMO_REPAIR_CODE = "demo-repairs";
   const ph = (bg, fg, label) => "data:image/svg+xml;utf8," + encodeURIComponent(
@@ -659,10 +694,13 @@
         [{ category: "Pokémon", name: "Umbreon VMAX", year: "2021", set_name: "Evolving Skies", card_number: "215", variant: "Alt Art", declared_value: 900, eval: true, market_eval: true, eval_result: "Recommend CGC Standard after the market check.", front_path: ph("#1F2A44","#F3D27A","Umbreon VMAX") },
          { category: "Sports", name: "Shohei Ohtani", year: "2018", set_name: "Topps Chrome", card_number: "150", variant: "Rookie", declared_value: 400, eval: true, market_eval: true, front_path: ph("#0B3D91","#E31B23","Ohtani RC") }],
         [["checked_in", d(1)], ["at_partner", d(0.6)]]),
-      mk({ ticket: "PBG-261211-R8M", customer_first: "Elena", customer_last: "Ruiz", phone: "281-555-0144", contact_pref: "Call", grader: "None", tier: null, grade_each: 0, has_prep: false, intake_path: "repair", total: 63, payment_when: "dropoff", created_at: d(2), received_by: "Alex", rr_code: "RR-3105", repair_included: 63 },
+      mk({ ticket: "PBG-261211-R8M", customer_first: "Elena", customer_last: "Ruiz", phone: "281-555-0144", contact_pref: "Call", email: "elena@example.com", grader: "None", tier: null, grade_each: 0, has_prep: false, intake_path: "repair", total: 63, payment_when: "dropoff", created_at: d(2), received_by: "Alex", rr_code: "RR-3105", repair_included: 63 },
         [{ category: "Pokémon", name: "Lugia", year: "2000", set_name: "Neo Genesis", card_number: "9", declared_value: 100, repair: true, repair_estimate: 31.5, repair_note: "Base repair (est. $31.50 with PBG 10% off)", front_path: ph("#5B7DB1","#E8E8E8","Lugia") },
          { category: "Pokémon", name: "Typhlosion", year: "2000", set_name: "Neo Genesis", card_number: "17", declared_value: 200, repair: true, repair_estimate: 31.5, repair_note: "Base repair (est. $31.50 with PBG 10% off)", front_path: ph("#D35400","#2C3E50","Typhlosion") }],
-        [["checked_in", d(2)]])
+        [["checked_in", d(2)], ["rr_received", d(1.6)], ["rr_in_progress", d(1.1)], ["rr_complete", d(0.4), "Both cards are restored."]]),
+      mk({ ticket: "PBG-261212-G3R", customer_first: "Owen", customer_last: "Brooks", phone: "832-555-0188", contact_pref: "Text", email: "owen@example.com", grader: "PSA", tier: "Value", grade_each: 25, has_prep: false, intake_path: "repair_grade", total: 91.49, payment_when: "dropoff", created_at: d(3), received_by: "Jordan", rr_code: "RR-3106", repair_included: 31.5 },
+        [{ category: "Pokémon", name: "Blastoise", year: "1999", set_name: "Base Set", card_number: "2", declared_value: 180, repair: true, repair_estimate: 31.5, repair_note: "Base repair (est. $31.50 with PBG 10% off)", front_path: ph("#4A90A4","#F3D27A","Blastoise") }],
+        [["checked_in", d(3)], ["rr_received", d(2.5)], ["rr_in_progress", d(1.8)]])
     ];
   }
   // demo orders: price them with the current rules (fee + $20 split PBG $12 / RR $8; full eval $17, PBG $2; prep $7, PBG $2)
@@ -749,7 +787,12 @@
     async deleteOrder(id){ const st = dget(); if(!st.staff || st.staff.role !== "owner") throw new Error("Only an owner can delete orders"); st.orders = st.orders.filter(x => x.id !== id); dsave(st); },
     async setStage(id, code, note, visible, email){
       const st = dget(), o = st.orders.find(x => x.id === id);
-      if(st.staff && st.staff.role === "partner" && !["at_partner","prep_done"].includes(code)) throw new Error("Partners can only set prep stages");
+      if(st.staff && st.staff.role === "partner"){
+        if(isRestorationTicket(o) && PREP_STAGES.includes(code)) code = code === "at_partner" ? "rr_received" : "back_at_pbg";
+        if(!partnerCanSetStage(o, code)) throw new Error(isRestorationTicket(o) ? "Partners can only set restoration stages" : "Partners can only set prep stages");
+      } else if(isRestorationTicket(o) && PREP_STAGES.includes(code)){
+        code = code === "at_partner" ? "rr_received" : "back_at_pbg";
+      }
       o.current_stage = code; o.updated_at = new Date().toISOString();
       if(code === "ready" && !o.ready_at) o.ready_at = o.updated_at;
       if(code === "auction_paid" && !o.auction_paid_at) o.auction_paid_at = o.updated_at;
@@ -903,7 +946,8 @@
     demoTokens: () => impl.demoTokens ? impl.demoTokens() : [],
     resetDemo: () => impl.resetDemo && impl.resetDemo(),
     stageList, graderName, statusUrl, newToken: uuid, DEFAULT_STAGES,
-    cardRepairDue, customRepairCard, orderRepairAmount, customerTotal, isRepairOnly, isEvaluateChoose, intakePathOf, ticketServiceLabel,
+    cardRepairDue, customRepairCard, orderRepairAmount, customerTotal, isRepairOnly, isEvaluateChoose, isRestorationTicket, intakePathOf, ticketServiceLabel,
+    canonicalStage, canonicalEventStage, partnerCanSetStage, RESTORE_STAGES,
     EVALUATE_CHOOSE, EVALUATE_FEE_NOTE, evaluateChoosePrice, evaluateChooseSplit, assignGraderPatch,
     dropoffCollected, remainingDue, gradingFeesOn,
     REPAIR_CUSTOM_OVER, gemFeeFor, gemAdjustment

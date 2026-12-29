@@ -11,7 +11,8 @@ create extension if not exists pgcrypto;
 -- Create the user in Authentication > Users, then add a row here.
 --   role 'owner'   full access, can manage stages
 --   role 'staff'   full access to orders
---   role 'partner' Restored Rarity: sees every submission and can set at_partner / prep_done only
+--   role 'partner' Restored Rarity: sees every submission and can set at_partner / prep_done,
+--                  or the restoration stages rr_received / rr_in_progress / rr_complete / back_at_pbg
 --   role 'web'     website editor only: Website section of the staff portal, no orders
 -- ---------------------------------------------------------------------
 create table if not exists public.staff (
@@ -41,7 +42,8 @@ $$;
 -- Grading stages. Each grading company has its own list.
 -- Special groups wrap every order:
 --   *pre      before anything (checked in at PBG)
---   *partner  every submission, between check-in and whatever comes next
+--   *partner  grading-prep, evaluate, and auction tickets, between check-in and whatever comes next
+--   *restore  Restoration Only and Restoration & Then Grading tickets
 --   *ship     the trip to the grading company ({grader} is filled in)
 --   *generic  used for any grading company with no list of its own
 --   *post     after the cards come back
@@ -62,6 +64,10 @@ insert into public.grader_stages (grader, position, code, label, customer_text) 
   ('*pre',     1, 'checked_in',        'Checked in at PBG',             'Your cards are at the shop and logged on your ticket.'),
   ('*partner', 1, 'at_partner',        'With Restored Rarity for prep', 'Your cards are with our partner, Restored Rarity TCG, for cleaning or a pre-grade evaluation.'),
   ('*partner', 2, 'prep_done',         'Prep complete',                 'Prep is finished and your cards are back at PBG.'),
+  ('*restore', 1, 'rr_received',       'Received at Restored Rarity',   'Restored Rarity has received your cards.'),
+  ('*restore', 2, 'rr_in_progress',    'Restoration in progress',       'Restored Rarity is restoring your cards.'),
+  ('*restore', 3, 'rr_complete',       'Restoration complete',          'Restoration is finished. Your cards are still with Restored Rarity.'),
+  ('*restore', 4, 'back_at_pbg',       'Back at PBG',                   'Your cards are back at PBG.'),
   ('*ship',    1, 'shipped_to_grader', 'On the way to {grader}',        'Your cards are packed and shipped to {grader} with our next submission.'),
 
   ('PSA', 1, 'psa_arrived',     'Arrived at PSA',  'PSA has the package. It is waiting to be opened and logged.'),
@@ -116,7 +122,7 @@ on conflict (code) do nothing;
 
 -- Quieter defaults: skip emails for short in-between steps. Change any row to true/false later.
 update public.grader_stages set notify_customer = false
- where code in ('psa_order_prep','psa_qa1','psa_qa2','cgc_received','cgc_qc','bgs_invoiced','sgc_received','sgc_qc','tag_received','tag_qa','auction_received');
+ where code in ('psa_order_prep','psa_qa1','psa_qa2','cgc_received','cgc_qc','bgs_invoiced','sgc_received','sgc_qc','tag_received','tag_qa','auction_received','rr_received','rr_in_progress');
 
 -- ---------------------------------------------------------------------
 -- Orders, cards, stage history
@@ -163,7 +169,7 @@ create table if not exists public.orders (
   rr_code          text              -- Restored Rarity submission code for repair cards (e.g. RR-1042)
 );
 comment on column public.orders.has_prep is
-  'True when the order sold prep or a full evaluation (a card with clean or eval). It does not decide the stage path: every submission goes through at_partner and prep_done. A repair-only order stays false. The Prep badge, prep counts, pricing, and the paid-prep email use this flag.';
+  'True when the order sold prep or a full evaluation (a card with clean or eval). It does not decide the stage path: grading-prep, evaluate, and auction tickets go through at_partner and prep_done. Restoration Only and Restoration & Then Grading tickets go through rr_received, rr_in_progress, rr_complete, and back_at_pbg. A repair-only order stays false. The Prep badge, prep counts, pricing, and the paid-prep email use this flag.';
 alter table public.orders add column if not exists rr_code text;
 alter table public.orders add column if not exists mag_count int default 0;              -- matching magnetic slab cases sold ($15, handed over at pickup)
 alter table public.orders add column if not exists mag_fees  numeric(10,2) default 0;
@@ -264,15 +270,45 @@ alter table public.cards  add column if not exists hammer_price    numeric(12,2)
 alter table public.cards  add column if not exists auction_lot_url text;          -- link to the lot on the auction site
 create index if not exists orders_auction_idx on public.orders (auction_house) where auction_house is not null;
 
+-- Restoration Only or Restoration & Then Grading. Grading-prep tickets stay false.
+create or replace function public.is_restoration_ticket(o public.orders)
+returns boolean language plpgsql stable security definer set search_path = public as $$
+begin
+  if o.intake_path in ('repair', 'repair_grade') then return true; end if;
+  if o.intake_path is not null then return false; end if;
+  if coalesce(o.auction_mode, '') = 'standalone' then return false; end if;
+  if o.grader is not null and o.grader != 'None' then return false; end if;
+  if not exists (select 1 from public.cards c where c.order_id = o.id) then return false; end if;
+  return not exists (
+    select 1 from public.cards c
+     where c.order_id = o.id
+       and (not c.repair or c.clean or c.eval or coalesce(c.market_eval, false))
+  );
+end $$;
+
 -- Move an order to a stage and log it (used by the staff portal)
 drop function if exists public.set_order_stage(uuid, text, text, boolean);
 create or replace function public.set_order_stage(p_order uuid, p_stage text, p_note text default null, p_visible boolean default true, p_email boolean default null)
 returns void language plpgsql security definer set search_path = public as $$
-declare v_role text := public.staff_role();
+declare
+  v_role text := public.staff_role();
+  v_order public.orders;
+  v_restore boolean;
 begin
   if v_role is null then raise exception 'Not signed in as PBG staff'; end if;
+  select * into v_order from public.orders where id = p_order;
+  if not found then raise exception 'Order not found'; end if;
+  v_restore := public.is_restoration_ticket(v_order);
+  if v_restore and p_stage = 'at_partner' then p_stage := 'rr_received'; end if;
+  if v_restore and p_stage = 'prep_done' then p_stage := 'back_at_pbg'; end if;
   if v_role = 'partner' then
-    if p_stage not in ('at_partner','prep_done') then raise exception 'Partners can only set prep stages'; end if;
+    if v_restore then
+      if p_stage not in ('rr_received','rr_in_progress','rr_complete','back_at_pbg') then
+        raise exception 'Partners can only set restoration stages';
+      end if;
+    elsif p_stage not in ('at_partner','prep_done') then
+      raise exception 'Partners can only set prep stages';
+    end if;
   end if;
   if not exists (select 1 from public.grader_stages where code = p_stage) then raise exception 'Unknown stage %', p_stage; end if;
   update public.orders set current_stage = p_stage, updated_at = now(),

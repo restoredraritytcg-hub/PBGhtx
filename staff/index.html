@@ -12,7 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="../pbg-config.js?v=20261116a"></script>
 <script src="../gem-fee.js?v=20261130a"></script>
-<script src="../pbg-api.js?v=20261219c"></script>
+<script src="../pbg-api.js?v=20261229a"></script>
 <script src="../site-content.js?v=20261130a"></script>
 <script src="site-editor.js?v=20261125b"></script>
 <style>
@@ -251,7 +251,7 @@ let repairCode = "", repairEdit = null;   // Scott's payout code stays in memory
 
 /* stage helpers */
 function info(o){
-  const list = PBG.stageList(o, stages), idx = Math.max(0, list.findIndex(s => s.code === o.current_stage)), cur = list[idx] || { label: o.current_stage, phase: "shop" };
+  const list = PBG.stageList(o, stages), stageNow = PBG.canonicalStage ? PBG.canonicalStage(o) : o.current_stage, idx = Math.max(0, list.findIndex(s => s.code === stageNow)), cur = list[idx] || { label: o.current_stage, phase: "shop" };
   const cls = ["picked_up","auction_paid"].includes(o.current_stage) ? "done" : o.current_stage === "ready" ? "ready" : cur.phase;
   return { list, idx, cur, cls, pct: Math.round(idx / Math.max(1, list.length - 1) * 100), next: list[idx+1] || null };
 }
@@ -273,8 +273,8 @@ function pickup(o){
 }
 const GROUPS = [
   ["open", "All open", o => !["picked_up","auction_paid"].includes(o.current_stage)],
-  ["shop", "At PBG", o => ["checked_in","prep_done"].includes(o.current_stage)],
-  ["partner", "At Restored Rarity", o => o.current_stage === "at_partner"],
+  ["shop", "At PBG", o => ["checked_in","prep_done","back_at_pbg"].includes(o.current_stage) || (PBG.canonicalStage && PBG.canonicalStage(o) === "back_at_pbg")],
+  ["partner", "At Restored Rarity", o => ["at_partner","rr_received","rr_in_progress","rr_complete"].includes(o.current_stage) || (PBG.canonicalStage && ["rr_received","rr_in_progress","rr_complete"].includes(PBG.canonicalStage(o)))],
   ["grader", "At grader", o => { const p = info(o).cur.phase; return p === "ship" || p === "grader"; }],
   ["auction", "At auction", o => String(o.current_stage).startsWith("auction_") && o.current_stage !== "auction_paid"],
   ["payout", "Auction payout due", o => o.current_stage === "auction_sold"],
@@ -518,7 +518,7 @@ function drawBulk(){
   if(!sel.length){ el.innerHTML = ""; return; }
   const pathOf = o => PBG.stageList(o, stages).map(s => s.code).join("|");
   const samePath = sel.every(o => pathOf(o) === pathOf(sel[0]));
-  const opts = samePath ? PBG.stageList(sel[0], stages).filter(s => me.role !== "partner" || s.phase === "partner") : [];
+  const opts = samePath ? PBG.stageList(sel[0], stages).filter(s => me.role !== "partner" || PBG.partnerCanSetStage(sel[0], s.code)) : [];
   el.innerHTML = `<div class="bulk"><b>${sel.length} selected</b>
     ${samePath ? `<select class="t" id="bStage">${opts.map(s => `<option value="${s.code}">${esc(s.label)}</option>`).join("")}</select>
       <button class="btn btn-red btn-sm" id="bGo">Move all to this stage</button>` : `<span style="opacity:.8;font-size:14px">To move orders together, select orders on the same stage path.</span>`}
@@ -562,8 +562,8 @@ async function detail(id){
   const paidAtDropoff = PBG.dropoffCollected(o);
   const balanceDue = PBG.remainingDue(o);
   const s = info(o), partner = me.role === "partner";
-  const reached = {}; o.stage_events.forEach(e => { if(!reached[e.stage]) reached[e.stage] = e.created_at; });
-  const canSet = st => !partner || st.phase === "partner";
+  const reached = {}; o.stage_events.forEach(e => { const code = PBG.canonicalEventStage ? PBG.canonicalEventStage(o, e.stage) : e.stage; if(!reached[code]) reached[code] = e.created_at; });
+  const canSet = st => !partner || PBG.partnerCanSetStage(o, st.code);
   const link = PBG.statusUrl(o.public_token);
   const smsBody = `Hi ${o.customer_first}, it's PBG Cards & Collectibles. Your ticket ${o.ticket} is now at: ${s.cur.label}. Track it here: ${link}`;
   const lastPhase = l => ({ shop: "PBG", partner: "Restored Rarity", ship: "Shipping", grader: PBG.graderName(o.grader), auction: "Auction" }[l]);
@@ -627,7 +627,7 @@ async function detail(id){
         <h2>Update stage</h2>
         ${s.next && canSet(s.next) ? `<div class="next"><button class="btn btn-red btn-lg" id="advance">Move to: ${esc(s.next.label)}</button></div>` : ""}
         <div style="display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:14px;align-items:end">
-          <label class="f">Or set a specific stage<select class="t" id="pick">${s.list.filter(canSet).map(st => `<option value="${st.code}" ${st.code===o.current_stage?"selected":""}>${esc(st.label)}</option>`).join("")}${o.auction_house && !partner ? (s.list.some(x => x.code === "ready") ? PBG.stageList({ ...o, current_stage: "auction_sent" }, stages).filter(x => x.phase === "auction").map(st => `<option value="${st.code}">${esc(st.label)} (back to auction)</option>`).join("") : `<option value="ready">Ready for pickup (card declined, return to customer)</option>`) : ""}</select></label>
+          <label class="f">Or set a specific stage<select class="t" id="pick">${s.list.filter(canSet).map(st => `<option value="${st.code}" ${st.code===(PBG.canonicalStage ? PBG.canonicalStage(o) : o.current_stage)?"selected":""}>${esc(st.label)}</option>`).join("")}${o.auction_house && !partner ? (s.list.some(x => x.code === "ready") ? PBG.stageList({ ...o, current_stage: "auction_sent" }, stages).filter(x => x.phase === "auction").map(st => `<option value="${st.code}">${esc(st.label)} (back to auction)</option>`).join("") : `<option value="ready">Ready for pickup (card declined, return to customer)</option>`) : ""}</select></label>
           <button class="btn btn-line" id="setPick">Set stage</button>
         </div>
         <label class="f" style="margin-top:12px">Note with this update (optional)<textarea class="t" id="note" placeholder="e.g. Grades are in. Come by any day 11 to 7."></textarea></label>

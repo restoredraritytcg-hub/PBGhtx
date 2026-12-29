@@ -49,9 +49,12 @@ const repairOrder = {
 };
 assert.ok(PBG.isRepairOnly(repairOrder));
 assert.strictEqual(PBG.ticketServiceLabel(repairOrder), "Repairs only, no grading");
-assert.strictEqual(PBG.stageList(repairOrder).map(s => s.code).slice(0, 3).join(","), "checked_in,at_partner,prep_done");
-assert.strictEqual(PBG.stageList(repairOrder).find(s => s.code === "at_partner").label, "With Restored Rarity for restoration");
+assert.strictEqual(PBG.stageList(repairOrder).map(s => s.code).slice(0, 5).join(","), "checked_in,rr_received,rr_in_progress,rr_complete,back_at_pbg");
+assert.strictEqual(PBG.stageList(repairOrder).find(s => s.code === "rr_received").label, "Received at Restored Rarity");
+assert.strictEqual(PBG.stageList(repairOrder).find(s => s.code === "rr_complete").customer_text, "Restoration is finished. Your cards are still with Restored Rarity.");
+assert.ok(!PBG.stageList(repairOrder).find(s => s.code === "rr_complete").customer_text.toLowerCase().includes("back at pbg"));
 assert.ok(!PBG.stageList(repairOrder).some(s => s.code === "shipped_to_grader"));
+assert.ok(!PBG.stageList(repairOrder).some(s => s.code === "at_partner" || s.code === "prep_done"));
 assert.strictEqual(PBG.customerTotal({ ...repairOrder, total: 31.5, repair_included: 31.5 }), 31.5);
 
 const repairGrade = {
@@ -62,6 +65,7 @@ assert.ok(!PBG.isRepairOnly(repairGrade), "restoration then grading still has a 
 assert.strictEqual(PBG.intakePathOf(repairGrade), "repair_grade");
 assert.strictEqual(PBG.ticketServiceLabel(repairGrade), "Restoration, then PSA Value");
 assert.ok(PBG.stageList(repairGrade).some(s => s.code === "shipped_to_grader"));
+assert.strictEqual(PBG.stageList(repairGrade).map(s => s.code).slice(0, 6).join(","), "checked_in,rr_received,rr_in_progress,rr_complete,back_at_pbg,shipped_to_grader");
 
 const gradeRepair = {
   intake_path: "grade", grader: "PSA", tier: "Value", current_stage: "checked_in",
@@ -131,7 +135,7 @@ assert.ok(intake.includes("No grading company fee is collected"));
 assert.ok(intake.includes("EVALUATE_FEE_NOTE"));
 assert.ok(!intake.includes("[to confirm]"));
 assert.ok(!intake.includes("10Point"));
-assert.ok(fs.readFileSync(path.join(root, "intake/sw.js"), "utf8").includes('pbg-intake-v33'));
+assert.ok(fs.readFileSync(path.join(root, "intake/sw.js"), "utf8").includes('pbg-intake-v34'));
 const statusPage = fs.readFileSync(path.join(root, "status.html"), "utf8");
 assert.ok(statusPage.includes("No grading company is selected yet."));
 assert.ok(!statusPage.includes("No grading company is selected yet.."));

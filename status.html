@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,400..900;1,62..125,400..900&display=swap" rel="stylesheet">
 <script src="pbg-config.js?v=20261116a"></script>
-<script src="pbg-api.js?v=20261219c"></script>
+<script src="pbg-api.js?v=20261229a"></script>
 <style>
 :root{--red:#E31B23;--panel:#151515;--line:#2E2E2E;--smoke:#B4B4B4;--green:#2BD46A}
 *{box-sizing:border-box}
@@ -104,17 +104,18 @@ async function load(){
   catch(e){ $("#app").innerHTML = `<div class="hero"><h1>Can't load your order right now</h1><p class="muted" style="margin-top:12px">Check your connection and refresh the page. ${esc(e.message)}</p></div>${HELP}`; return; }
   if(!o) return notFound();
 
-  const list = PBG.stageList(o, rows), idx = Math.max(0, list.findIndex(s => s.code === o.current_stage)), cur = list[idx];
-  const reached = {}; (o.events || []).forEach(e => { if(!reached[e.stage]) reached[e.stage] = e.at; });
+  const list = PBG.stageList(o, rows), stageNow = PBG.canonicalStage ? PBG.canonicalStage(o) : o.current_stage, idx = Math.max(0, list.findIndex(s => s.code === stageNow)), cur = list[idx];
+  const reached = {}; (o.events || []).forEach(e => { const code = PBG.canonicalEventStage ? PBG.canonicalEventStage(o, e.stage) : e.stage; if(!reached[code]) reached[code] = e.at; });
   const pct = Math.round(idx / Math.max(1, list.length - 1) * 100);
   const gname = o.grader === "None" ? null : PBG.graderName(o.grader);
   const repairOnly = PBG.isRepairOnly(o);
+  const restoration = PBG.isRestorationTicket ? PBG.isRestorationTicket(o) : repairOnly;
   const evaluateChoose = PBG.isEvaluateChoose(o);
   const house = o.auction_house && o.auction_house !== "Best fit" ? o.auction_house : "the auction house";
-  const phaseName = p => ({ shop: "At PBG", partner: repairOnly ? "Restoration with Restored Rarity TCG" : evaluateChoose ? "Evaluation with Restored Rarity TCG" : "Prep with Restored Rarity TCG", ship: "Shipping", grader: "At " + gname, auction: "Auction at " + house }[p]);
+  const phaseName = p => ({ shop: "At PBG", partner: restoration ? "Restoration with Restored Rarity TCG" : evaluateChoose ? "Evaluation with Restored Rarity TCG" : "Prep with Restored Rarity TCG", ship: "Shipping", grader: "At " + gname, auction: "Auction at " + house }[p]);
   const hammer = o.cards.reduce((a, c) => a + (+c.hammer_price || 0), 0);
   const notes = (o.events || []).filter(e => e.note).reverse();
-  const done = ["ready","picked_up","auction_sold","auction_paid"].includes(o.current_stage);
+  const done = ["ready","picked_up","auction_sold","auction_paid"].includes(stageNow);
   let prev = null;
   document.title = `${o.ticket} | PBG Cards & Collectibles HTX`;
 
@@ -122,7 +123,7 @@ async function load(){
     <div class="hero">
       <p class="tk">Ticket ${esc(o.ticket)} &nbsp; Checked in ${fmt(o.created_at)}</p>
       <h1>Hi ${esc(o.first_name)}, here's where your cards are.</h1>
-      <p class="muted" style="margin-top:8px">${o.cards.length} card${o.cards.length === 1 ? "" : "s"} ${evaluateChoose ? (gname ? `for Evaluate &amp; choose, then ${esc(gname)} ${esc(o.tier || "")} grading` : "for Evaluate &amp; choose with Restored Rarity TCG") : gname ? `for ${esc(gname)} ${esc(o.tier || "")} grading` : o.auction_house ? "for auction" : repairOnly ? "for repairs only with Restored Rarity TCG" : "for prep with Restored Rarity TCG"}${o.auction_house ? (gname ? `, then auction at ${esc(house)}` : ` at ${esc(house)}`) : ""}.</p>
+      <p class="muted" style="margin-top:8px">${o.cards.length} card${o.cards.length === 1 ? "" : "s"} ${evaluateChoose ? (gname ? `for Evaluate &amp; choose, then ${esc(gname)} ${esc(o.tier || "")} grading` : "for Evaluate &amp; choose with Restored Rarity TCG") : restoration && gname ? `for restoration, then ${esc(gname)} ${esc(o.tier || "")} grading` : gname ? `for ${esc(gname)} ${esc(o.tier || "")} grading` : o.auction_house ? "for auction" : repairOnly ? "for repairs only with Restored Rarity TCG" : "for prep with Restored Rarity TCG"}${o.auction_house ? (gname ? `, then auction at ${esc(house)}` : ` at ${esc(house)}`) : ""}.</p>
       ${repairOnly && !(o.current_stage === "ready" && o.payment_when === "pickup") ? `<p style="color:#fff;margin-top:10px">Ticket total <b>$${PBG.customerTotal(o).toFixed(2)}</b>${o.payment_when === "pickup" ? ", due at pickup" : ", paid at drop-off"}. That total is the repair estimate. No grading fee.</p>` : ""}
       ${evaluateChoose ? `<p style="color:#fff;margin-top:10px">Ticket total <b>$${PBG.customerTotal(o).toFixed(2)}</b>. Paid at drop-off <b>$${PBG.dropoffCollected(o).toFixed(2)}</b>. Remaining balance due <b>$${PBG.remainingDue(o).toFixed(2)}</b>. ${esc(PBG.EVALUATE_FEE_NOTE)} ${gname ? `Approved company: ${esc(gname)} ${esc(o.tier || "")}.` : o.current_stage === "ready" || o.current_stage === "picked_up" ? "This ticket was not sent for grading." : "No grading company is selected yet."}</p>` : ""}
       <div class="now"><span>${done ? "Good news" : "Current stage"}</span><h2>${esc(cur.label)}</h2><p>${esc(cur.customer_text)}</p>

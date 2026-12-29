@@ -8,7 +8,7 @@
 //   FROM_EMAIL           e.g. "PBG Cards & Collectibles <orders@pbgcardshtx.com>" (domain verified in Resend)
 //   REPLY_TO             e.g. the shop's Gmail, where customer replies should go
 //   SHOP_EMAIL           gets a copy of every new order (comma-separate for several)
-//   PARTNER_EMAIL        Restored Rarity: check-in notice when has_prep is true, and a handoff when any order reaches at_partner
+//   PARTNER_EMAIL        Restored Rarity: check-in notice when has_prep is true, and a handoff when any order reaches at_partner or rr_received
 //   STATUS_URL           public status page, e.g. https://pbgcardshtx.com/status.html
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided automatically.
 //
@@ -28,10 +28,37 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Stage = { grader: string; position: number; code: string; label: string; customer_text: string; notify_customer: boolean };
 
-// Keep in step with PBG.stageList in pbg-api.js. Every submission includes *partner.
+function intakePathOf(order: any) {
+  if (!order) return null;
+  if (order.intake_path) return order.intake_path;
+  if (order.auction_mode === "standalone") return "auction";
+  if (order.grader && order.grader !== "None") return "grade";
+  const cards = order.cards || [];
+  if (cards.length && cards.every((c: any) => c.market_eval)) return "evaluate";
+  if (cards.length && cards.every((c: any) => c.repair && !c.clean && !c.eval && !c.market_eval)) return "repair";
+  return null;
+}
+function restorationTicket(order: any) {
+  if (!order || order.auction_mode === "standalone") return false;
+  if (order.intake_path === "repair" || order.intake_path === "repair_grade") return true;
+  if (intakePathOf(order) === "repair_grade") return true;
+  return repairOnlyOrder(order);
+}
+function restoreRows(rows: Stage[]) {
+  const own = rows.filter((r) => r.grader === "*restore").sort((a, b) => a.position - b.position);
+  if (own.length) return own;
+  return [
+    { grader: "*restore", position: 1, code: "rr_received", label: "Received at Restored Rarity", customer_text: "Restored Rarity has received your cards.", notify_customer: false },
+    { grader: "*restore", position: 2, code: "rr_in_progress", label: "Restoration in progress", customer_text: "Restored Rarity is restoring your cards.", notify_customer: false },
+    { grader: "*restore", position: 3, code: "rr_complete", label: "Restoration complete", customer_text: "Restoration is finished. Your cards are still with Restored Rarity.", notify_customer: true },
+    { grader: "*restore", position: 4, code: "back_at_pbg", label: "Back at PBG", customer_text: "Your cards are back at PBG.", notify_customer: true },
+  ];
+}
+
+// Keep in step with PBG.stageList in pbg-api.js. Restoration tickets use *restore.
 function stageList(order: any, rows: Stage[]) {
   const by = (g: string) => rows.filter((r) => r.grader === g).sort((a, b) => a.position - b.position);
-  let list = by("*pre").concat(by("*partner"));
+  let list = by("*pre").concat(restorationTicket(order) ? restoreRows(rows) : by("*partner"));
   if (order.grader && order.grader !== "None") {
     list = list.concat(by("*ship"));
     const own = by(order.grader);
@@ -79,9 +106,13 @@ const repairDue = (cards: any[]) => Math.round((cards || []).reduce((a, c) => a 
 function repairOnlyOrder(order: any) {
   if (!order || order.auction_mode === "standalone") return false;
   if (order.intake_path === "repair") return true;
+  if (order.intake_path === "repair_grade") return false;
   if (order.grader && order.grader !== "None") return false;
   const cards = order.cards || [];
   return cards.length > 0 && cards.every((c: any) => c.repair && !c.clean && !c.eval && !c.market_eval);
+}
+function repairThenGradeOrder(order: any) {
+  return !!order && order.intake_path === "repair_grade";
 }
 function evaluateOrder(order: any) {
   if (!order) return false;
@@ -92,6 +123,10 @@ function evaluateOrder(order: any) {
 function serviceLabel(order: any) {
   if (order.auction_mode === "standalone") return "auction only";
   if (repairOnlyOrder(order)) return "repairs only (no grading)";
+  if (repairThenGradeOrder(order)) {
+    if (order.grader && order.grader !== "None") return `restoration, then ${gname(order.grader)} ${order.tier ?? ""}`.trim();
+    return "restoration, then grading";
+  }
   if (evaluateOrder(order)) {
     if (order.grader && order.grader !== "None") return `evaluate & choose, then ${gname(order.grader)} ${order.tier ?? ""}`.trim();
     return "evaluate & choose (no grading company yet)";
@@ -189,18 +224,17 @@ Deno.serve(async (req) => {
 
   const { data: rows } = await db.from("grader_stages").select("*");
   const list = stageList(order, (rows ?? []) as Stage[]);
-  const stage = list.find((s) => s.code === ev.stage) ?? { label: ev.stage, customer_text: "" };
-  const idx = list.findIndex((s) => s.code === ev.stage);
+  const eventStage = restorationTicket(order) && ev.stage === "at_partner" ? "rr_received"
+    : restorationTicket(order) && ev.stage === "prep_done" ? "back_at_pbg"
+    : ev.stage;
+  const stage = list.find((s) => s.code === eventStage) ?? { label: ev.stage, customer_text: "" };
+  const idx = list.findIndex((s) => s.code === eventStage);
   const link = `${env("STATUS_URL", "https://pbgcardshtx.com/status.html").replace(/#.*$/, "")}#${order.public_token}`;
   const grading = serviceLabel(order);
   const repairOnly = repairOnlyOrder(order);
+  const repairThenGrade = repairThenGradeOrder(order);
+  const restoration = repairOnly || repairThenGrade;
   const evaluate = evaluateOrder(order);
-  if (repairOnly) {
-    for (const s of list) {
-      if (s.code === "at_partner") { s.label = "With Restored Rarity for restoration"; s.customer_text = "Your cards are with our partner, Restored Rarity TCG, for repair."; }
-      if (s.code === "prep_done") { s.label = "Restoration complete"; s.customer_text = "The repair is finished and your cards are back at PBG."; }
-    }
-  }
   if (evaluate) {
     for (const s of list) {
       if (s.code === "at_partner") { s.label = "With Restored Rarity for evaluation"; s.customer_text = "Your cards are with our partner, Restored Rarity TCG, for a full evaluation and a market recommendation."; }
@@ -239,14 +273,16 @@ Deno.serve(async (req) => {
     }
   } else {
     // Partner handoff
-    if (ev.stage === "at_partner" && env("PARTNER_EMAIL")) {
-      await send("partner_handoff", env("PARTNER_EMAIL"), repairOnly ? `PBG ticket ${order.ticket} handed off for restoration` : evaluate ? `PBG ticket ${order.ticket} handed off for evaluation` : `PBG ticket ${order.ticket} handed off for prep`, layout(`Cards handed off: ${order.ticket}`, `
+    if ((ev.stage === "at_partner" || ev.stage === "rr_received") && env("PARTNER_EMAIL")) {
+      await send("partner_handoff", env("PARTNER_EMAIL"), restoration ? `PBG ticket ${order.ticket} handed off for restoration` : evaluate ? `PBG ticket ${order.ticket} handed off for evaluation` : `PBG ticket ${order.ticket} handed off for prep`, layout(`Cards handed off: ${order.ticket}`, `
         ${repairOnly
-          ? `<p>PBG marked ticket <b>${h(order.ticket)}</b> as with Restored Rarity for repairs only. There is no grading on this ticket. The repair estimate was collected at PBG and is owed to Restored Rarity. Set the order to "Restoration complete" when the repair is back at PBG.</p>`
+          ? `<p>PBG marked ticket <b>${h(order.ticket)}</b> as received at Restored Rarity for repairs only. There is no grading on this ticket. The repair estimate was collected at PBG and is owed to Restored Rarity. Move the order through Restoration in progress and Restoration complete while the cards are still with Restored Rarity, then set Back at PBG when the cards return.</p>`
+          : repairThenGrade
+          ? `<p>PBG marked ticket <b>${h(order.ticket)}</b> as received at Restored Rarity for restoration, then grading. Restore each card, then set Back at PBG when the cards return so PBG can send them to the grader.</p>`
           : evaluate
           ? `<p>PBG marked ticket <b>${h(order.ticket)}</b> as with Restored Rarity for Evaluate &amp; choose. Assess each card, recommend a grading company, add evaluation results in the staff portal, then set the order to "Evaluation complete". No grading company is selected yet.</p>`
           : `<p>PBG marked ticket <b>${h(order.ticket)}</b> as with Restored Rarity. Add evaluation results in the staff portal, then set the order to "Prep complete".</p>`}
-        ${note}${cardTable(repairOnly ? order.cards.filter((c: any) => c.repair) : order.cards)}`), order, ev.id);
+        ${note}${cardTable(restoration ? order.cards.filter((c: any) => c.repair) : order.cards)}`), order, ev.id);
     }
     // Customer stage update
     if (order.email && ev.email_customer && ev.visible_to_customer) {
